@@ -117,6 +117,24 @@ jobs:
           print("queries line:", [l for l in section if l.startswith("android.queries_packages")])
           EOF
 
+      - name: Inject queries into p4a templates (pre-build)
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+
+          queries_block = '    <queries>\n        <package android:name="com.tencent.ig" />\n    </queries>\n</manifest>'
+          base = Path(".buildozer/android/platform")
+          patched = 0
+          if base.exists():
+              for p in base.rglob("*AndroidManifest*.tmpl.xml"):
+                  txt = p.read_text(encoding="utf-8", errors="ignore")
+                  if "</manifest>" in txt and "com.tencent.ig" not in txt:
+                      p.write_text(txt.replace("</manifest>", queries_block, 1), encoding="utf-8")
+                      patched += 1
+                      print("Patched:", p)
+          print("PAT_COUNT:", patched)
+          EOF
+
       - name: Build debug APK
         id: build_apk
         run: |
@@ -153,19 +171,24 @@ jobs:
           from pathlib import Path
           import subprocess
 
-          aapt2 = sorted(Path("/home/runner/.buildozer/android/platform/android-sdk/build-tools").glob("*/aapt2"))
+          sdk_bt = Path("/home/runner/.buildozer/android/platform/android-sdk/build-tools")
+          aapt2_list = sorted(sdk_bt.glob("*/aapt2")) if sdk_bt.exists() else []
           apks = sorted(Path("bin").glob("*.apk"))
-          if not aapt2 or not apks:
-              print("No aapt2 or APK found")
+          print("BUILD_TOOLS:", [str(p) for p in aapt2_list])
+          print("APKS:", [str(p) for p in apks])
+          if not aapt2_list or not apks:
               raise SystemExit(0)
 
-          out = subprocess.run(
-              [str(aapt2[-1]), "dump", "xmltree", str(apks[-1]), "--file", "AndroidManifest.xml"],
+          res = subprocess.run(
+              [str(aapt2_list[-1]), "dump", "xmltree", str(apks[-1]), "--file", "AndroidManifest.xml"],
               capture_output=True, text=True
           )
-          text = out.stdout or out.stderr
-          print("HAS_QUERIES:", "queries" in text.lower())
-          print("HAS_PUBG_IG:", "com.tencent.ig" in text.lower())
+          print("RC:", res.returncode)
+          combined = (res.stdout or "") + "\n" + (res.stderr or "")
+          print("HAS_QUERIES:", "queries" in combined.lower())
+          print("HAS_PUBG_IG:", "com.tencent.ig" in combined.lower())
+          if res.returncode != 0:
+              print("STDERR_TAIL:", combined[-1000:])
           EOF
 
       - name: Dump p4a failure log
@@ -177,7 +200,9 @@ jobs:
           tail -n 120 /tmp/buildozer.log || true
 
       - name: Upload APK artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: gilo-vip-apk
           path: bin/*.apk
+          if-no-files-found: ignore
