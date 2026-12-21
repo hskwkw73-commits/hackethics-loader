@@ -2,6 +2,7 @@ import math
 import random
 from datetime import datetime, timedelta
 from pathlib import Path
+
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
@@ -13,176 +14,240 @@ from kivy.uix.button import Button
 from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.image import Image
 from kivy.uix.label import Label
+from kivy.uix.screenmanager import FadeTransition, Screen, ScreenManager
 from kivy.uix.textinput import TextInput
 
+APP_DISPLAY_NAME = "GILO VIP"
 ACCESS_CODE = "GILO-VIP"
 PASS_EXPIRY_DATE = datetime(2027, 1, 20, 23, 59, 59)
-
-BASE_DIR = Path(__file__).parent
-SPACE_IMAGE_PATH = BASE_DIR / "assets" / "space_bg.jpg"
-
-
-def format_remaining(delta: timedelta) -> str:
-    total_seconds = int(delta.total_seconds())
-    if total_seconds <= 0:
-        return "00d : 00h : 00m : 00s"
-    days, rem = divmod(total_seconds, 86400)
-    hours, rem = divmod(rem, 3600)
-    minutes, seconds = divmod(rem, 60)
-    return f"{days:02d}d : {hours:02d}h : {minutes:02d}m : {seconds:02d}s"
+SPACE_IMAGE_CANDIDATES = [
+    Path("assets/space_bg.jpg"),
+    Path("assets/space_bg.png"),
+    Path("space_bg.jpg"),
+    Path("space_bg.png"),
+]
+ICON_IMAGE_CANDIDATES = [
+    Path("assets/app_icon.png"),
+    Path("assets/app_icon.jpg"),
+]
 
 
-class AnimatedSpaceBackground(FloatLayout):
+def resolve_image(candidates):
+    for candidate in candidates:
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
+class SpaceBackdrop(FloatLayout):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        self._time = 0.0
         self._stars = []
-        self._phase = 0.0
+        self._nebula_blobs = []
+        self._bg_rect = None
+        self._tint_rect = None
+        self._bg_image = None
 
         with self.canvas.before:
-            Color(0.015, 0.03, 0.075, 1)
-            self._base_rect = Rectangle(pos=self.pos, size=self.size)
+            Color(0.015, 0.025, 0.065, 1)
+            self._tint_rect = Rectangle(pos=self.pos, size=self.size)
 
-            Color(0.04, 0.16, 0.36, 0.45)
-            self._nebula_1 = Ellipse(pos=self.pos, size=self.size)
-
-            Color(0.02, 0.30, 0.56, 0.25)
-            self._nebula_2 = Ellipse(pos=self.pos, size=self.size)
-
-            rng = random.Random(138)
-            for _ in range(75):
-                rx = rng.random()
-                ry = rng.random()
-                radius = rng.uniform(1.2, 3.8)
-                speed = rng.uniform(0.004, 0.016)
-                alpha = rng.uniform(0.25, 0.92)
-                col = Color(0.68, 0.88, 1.0, alpha)
-                dot = Ellipse(pos=(0, 0), size=(dp(radius), dp(radius)))
-                self._stars.append([rx, ry, speed, alpha, col, dot])
-
-        if SPACE_IMAGE_PATH.exists():
-            self.bg_image = Image(
-                source=str(SPACE_IMAGE_PATH),
-                allow_stretch=True,
-                keep_ratio=False,
-                opacity=0.62,
-                size_hint=(1, 1),
-            )
-            self.add_widget(self.bg_image)
-        else:
-            self.bg_image = None
+            image_path = resolve_image(SPACE_IMAGE_CANDIDATES)
+            if image_path:
+                self._bg_image = Image(
+                    source=image_path,
+                    allow_stretch=True,
+                    keep_ratio=False,
+                    size_hint=(1, 1),
+                    pos_hint={"x": 0, "y": 0},
+                )
+                self.add_widget(self._bg_image)
+                Color(0.02, 0.05, 0.14, 0.42)
+                self._bg_rect = Rectangle(pos=self.pos, size=self.size)
 
         with self.canvas.after:
-            Color(0.01, 0.03, 0.08, 0.35)
-            self._overlay = Rectangle(pos=self.pos, size=self.size)
+            rng = random.Random(1337)
+            for _ in range(7):
+                blob = {
+                    "x": rng.uniform(0.0, 1.0),
+                    "y": rng.uniform(0.0, 1.0),
+                    "r": rng.uniform(0.28, 0.55),
+                    "speed": rng.uniform(0.015, 0.04),
+                    "phase": rng.uniform(0, math.tau),
+                    "color": rng.choice(
+                        [
+                            (0.08, 0.25, 0.65, 0.055),
+                            (0.24, 0.10, 0.55, 0.05),
+                            (0.04, 0.55, 0.85, 0.045),
+                        ]
+                    ),
+                }
+                c = Color(*blob["color"])
+                e = Ellipse(pos=(0, 0), size=(10, 10))
+                blob["c_inst"] = c
+                blob["e_inst"] = e
+                self._nebula_blobs.append(blob)
+
+            for _ in range(75):
+                star = {
+                    "x": rng.uniform(0.0, 1.0),
+                    "y": rng.uniform(0.0, 1.0),
+                    "size": rng.uniform(dp(1.2), dp(3.1)),
+                    "twinkle": rng.uniform(1.2, 4.2),
+                    "phase": rng.uniform(0, math.tau),
+                    "drift": rng.uniform(-0.006, 0.006),
+                }
+                c = Color(0.75, 0.9, 1.0, 0.7)
+                e = Ellipse(pos=(0, 0), size=(star["size"], star["size"]))
+                star["c_inst"] = c
+                star["e_inst"] = e
+                self._stars.append(star)
 
         self.bind(pos=self._sync_layout, size=self._sync_layout)
-        Clock.schedule_interval(self._animate, 1 / 24)
+        Clock.schedule_interval(self._update_animation, 1 / 30.0)
 
     def _sync_layout(self, *_):
-        x, y = self.pos
-        w, h = self.size
-        self._base_rect.pos = (x, y)
-        self._base_rect.size = (w, h)
-        self._overlay.pos = (x, y)
-        self._overlay.size = (w, h)
+        self._tint_rect.pos = self.pos
+        self._tint_rect.size = self.size
+        if self._bg_rect is not None:
+            self._bg_rect.pos = self.pos
+            self._bg_rect.size = self.size
+        if self._bg_image is not None:
+            self._bg_image.pos = self.pos
+            self._bg_image.size = self.size
 
-        self._nebula_1.pos = (x - w * 0.15, y + h * 0.42)
-        self._nebula_1.size = (w * 0.95, h * 0.65)
-        self._nebula_2.pos = (x + w * 0.25, y - h * 0.12)
-        self._nebula_2.size = (w * 0.88, h * 0.56)
+    def _update_animation(self, dt):
+        self._time += dt
+        w, h = self.width, self.height
+        if w <= 0 or h <= 0:
+            return
 
-        if self.bg_image is not None:
-            self.bg_image.pos = (x, y)
-            self.bg_image.size = (w, h)
-
-    def _animate(self, dt):
-        self._phase += dt * 1.4
-        x, y = self.pos
-        w, h = self.size
-
-        pulse = 0.04 * math.sin(self._phase)
-        self._nebula_1.pos = (x - w * (0.15 + pulse), y + h * (0.42 + pulse * 0.5))
-        self._nebula_2.pos = (x + w * (0.25 - pulse), y - h * (0.12 + pulse * 0.5))
+        for blob in self._nebula_blobs:
+            t = self._time * blob["speed"] + blob["phase"]
+            bx = (blob["x"] + math.sin(t) * 0.08) * w
+            by = (blob["y"] + math.cos(t * 0.8) * 0.08) * h
+            rad = blob["r"] * min(w, h)
+            blob["e_inst"].pos = (bx - rad * 0.5, by - rad * 0.5)
+            blob["e_inst"].size = (rad, rad)
+            base_a = blob["color"][3]
+            pulse = 0.7 + 0.3 * math.sin(self._time * 1.1 + blob["phase"])
+            blob["c_inst"].a = base_a * pulse
 
         for star in self._stars:
-            rx, ry, speed, base_alpha, col, dot = star
-            rx = (rx + speed * dt) % 1.0
-            star[0] = rx
-            twinkle = 0.25 * math.sin(self._phase * 2.0 + rx * 25.0)
-            col.a = max(0.12, min(0.95, base_alpha + twinkle))
-            dot.pos = (x + rx * w, y + ry * h)
+            star["y"] -= star["drift"] * dt
+            if star["y"] < 0:
+                star["y"] += 1.0
+            elif star["y"] > 1.0:
+                star["y"] -= 1.0
+
+            sx = star["x"] * w
+            sy = star["y"] * h
+            alpha = 0.25 + 0.75 * (0.5 + 0.5 * math.sin(self._time * star["twinkle"] + star["phase"]))
+            star["e_inst"].pos = (sx, sy)
+            star["c_inst"].a = alpha
 
 
-class SpaceLockScreen(FloatLayout):
-    def __init__(self, on_unlock, **kwargs):
+class SpaceLockScreen(Screen):
+    def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.on_unlock = on_unlock
+        self._password_visible = False
 
-        self.add_widget(AnimatedSpaceBackground())
+        root = FloatLayout()
+        backdrop = SpaceBackdrop()
+        root.add_widget(backdrop)
 
-        # Top countdown timer
-        top_box = AnchorLayout(anchor_x="center", anchor_y="top", padding=[dp(16), dp(28), dp(16), dp(0)])
-        timer_card = BoxLayout(
-            orientation="vertical",
-            size_hint=(None, None),
-            width=dp(290),
-            height=dp(62),
-            padding=[dp(12), dp(6)],
-        )
-        with timer_card.canvas.before:
-            Color(0.03, 0.08, 0.18, 0.78)
-            self._timer_bg = RoundedRectangle(pos=timer_card.pos, size=timer_card.size, radius=[dp(12)])
-            Color(0.22, 0.68, 1.0, 0.85)
-            self._timer_border = Line(
-                rounded_rectangle=(timer_card.x, timer_card.y, timer_card.width, timer_card.height, dp(12)),
-                width=dp(1.2),
-            )
-
-        def _sync_timer(*_):
-            self._timer_bg.pos = timer_card.pos
-            self._timer_bg.size = timer_card.size
-            self._timer_border.rounded_rectangle = (
-                timer_card.x,
-                timer_card.y,
-                timer_card.width,
-                timer_card.height,
-                dp(12),
-            )
-
-        timer_card.bind(pos=_sync_timer, size=_sync_timer)
-
-        self.timer_title = Label(
-            text="PASSWORD EXPIRES IN",
-            font_size=dp(10),
-            bold=True,
-            color=(0.55, 0.82, 1.0, 0.95),
-            size_hint_y=None,
-            height=dp(18),
-        )
-        self.timer_value = Label(
-            text=format_remaining(PASS_EXPIRY_DATE - datetime.now()),
-            font_size=dp(17),
-            bold=True,
-            color=(1, 1, 1, 1),
-            size_hint_y=None,
-            height=dp(28),
-        )
-        timer_card.add_widget(self.timer_title)
-        timer_card.add_widget(self.timer_value)
-        top_box.add_widget(timer_card)
-        self.add_widget(top_box)
-
-        # Center password box & smaller login button
-        center = AnchorLayout(anchor_x="center", anchor_y="center")
+        center = AnchorLayout(anchor_x="center", anchor_y="center", padding=[dp(24), dp(28)])
         card = BoxLayout(
             orientation="vertical",
             spacing=dp(16),
+            padding=[dp(22), dp(26), dp(22), dp(24)],
             size_hint=(None, None),
-            width=dp(310),
-            height=dp(165),
+            width=min(Window.width - dp(40), dp(370)) if Window.width > 0 else dp(350),
+        )
+        card.bind(minimum_height=card.setter("height"))
+
+        with card.canvas.before:
+            Color(0.04, 0.08, 0.19, 0.76)
+            self._card_bg = RoundedRectangle(pos=card.pos, size=card.size, radius=[dp(18)])
+            Color(0.22, 0.68, 1.0, 0.55)
+            self._card_border = Line(
+                rounded_rectangle=(card.x, card.y, card.width, card.height, dp(18)),
+                width=dp(1.2),
+            )
+
+        def _sync_card(*_):
+            self._card_bg.pos = card.pos
+            self._card_bg.size = card.size
+            self._card_border.rounded_rectangle = (card.x, card.y, card.width, card.height, dp(18))
+
+        card.bind(pos=_sync_card, size=_sync_card)
+
+        icon_path = resolve_image(ICON_IMAGE_CANDIDATES)
+        if icon_path:
+            logo_box = AnchorLayout(anchor_x="center", anchor_y="center", size_hint_y=None, height=dp(68))
+            logo_img = Image(source=icon_path, size_hint=(None, None), size=(dp(64), dp(64)), allow_stretch=True)
+            logo_box.add_widget(logo_img)
+            card.add_widget(logo_box)
+
+        title_lbl = Label(
+            text=APP_DISPLAY_NAME,
+            font_size=dp(24),
+            bold=True,
+            color=(0.82, 0.95, 1.0, 1),
+            size_hint_y=None,
+            height=dp(34),
+        )
+        subtitle_lbl = Label(
+            text="VIP ACCESS GATEWAY",
+            font_size=dp(12),
+            color=(0.55, 0.78, 1.0, 0.85),
+            size_hint_y=None,
+            height=dp(20),
         )
 
-        pass_wrapper = FloatLayout(size_hint=(1, None), height=dp(54))
+        timer_box = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(58), padding=[dp(10), dp(6)])
+        with timer_box.canvas.before:
+            Color(0.02, 0.06, 0.14, 0.82)
+            self._timer_bg = RoundedRectangle(pos=timer_box.pos, size=timer_box.size, radius=[dp(10)])
+            Color(0.16, 0.52, 0.92, 0.55)
+            self._timer_border = Line(
+                rounded_rectangle=(timer_box.x, timer_box.y, timer_box.width, timer_box.height, dp(10)),
+                width=dp(1.0),
+            )
+
+        def _sync_timer(*_):
+            self._timer_bg.pos = timer_box.pos
+            self._timer_bg.size = timer_box.size
+            self._timer_border.rounded_rectangle = (
+                timer_box.x,
+                timer_box.y,
+                timer_box.width,
+                timer_box.height,
+                dp(10),
+            )
+
+        timer_box.bind(pos=_sync_timer, size=_sync_timer)
+
+        timer_caption = Label(
+            text="ACCESS REMAINING",
+            font_size=dp(10),
+            color=(0.62, 0.82, 1.0, 0.8),
+            size_hint_y=None,
+            height=dp(16),
+        )
+        self.countdown_lbl = Label(
+            text="00d : 00h : 00m : 00s",
+            font_size=dp(16),
+            bold=True,
+            color=(0.35, 0.92, 1.0, 1),
+            size_hint_y=None,
+            height=dp(28),
+        )
+        timer_box.add_widget(timer_caption)
+        timer_box.add_widget(self.countdown_lbl)
+
+        pass_wrapper = FloatLayout(size_hint=(1, None), height=dp(56))
         with pass_wrapper.canvas.before:
             Color(0.03, 0.07, 0.16, 0.88)
             self._pass_bg = RoundedRectangle(pos=pass_wrapper.pos, size=pass_wrapper.size, radius=[dp(11)])
@@ -199,21 +264,61 @@ class SpaceLockScreen(FloatLayout):
             )
 
         self.password_input = TextInput(
+            text="",
             hint_text="Password",
             password=True,
+            password_mask="*",
             multiline=False,
             font_size=dp(16),
             background_normal="",
             background_active="",
             background_color=(0, 0, 0, 0),
             foreground_color=(0.95, 0.98, 1, 1),
-            hint_text_color=(0.56, 0.72, 0.90, 0.82),
+            hint_text_color=(0.94, 0.97, 1.0, 0.36),
             cursor_color=(0.25, 0.75, 1, 1),
-            padding=[dp(14), dp(15)],
+            padding=[dp(14), dp(16), dp(48), dp(16)],
             size_hint=(1, 1),
         )
         self.password_input.bind(on_text_validate=self._verify_password)
+
+        self.eye_btn = Button(
+            text="",
+            size_hint=(None, None),
+            width=dp(44),
+            height=dp(44),
+            background_normal="",
+            background_down="",
+            background_color=(0, 0, 0, 0),
+        )
+        with self.eye_btn.canvas.after:
+            self._eye_color = Color(0.82, 0.93, 1.0, 0.65)
+            self._eye_outer = Line(ellipse=(0, 0, 1, 1), width=dp(1.5))
+            self._eye_pupil = Ellipse(pos=(0, 0), size=(dp(7), dp(7)))
+            self._eye_slash = Line(points=[0, 0, 0, 0], width=dp(1.5))
+
+        def _sync_eye(*_):
+            ex, ey = self.eye_btn.pos
+            ew, eh = self.eye_btn.size
+            cx = ex + ew * 0.5
+            cy = ey + eh * 0.5
+            lw = ew * 0.62
+            lh = eh * 0.34
+            self._eye_outer.ellipse = (cx - lw * 0.5, cy - lh * 0.5, lw, lh)
+            ps = dp(7)
+            self._eye_pupil.pos = (cx - ps * 0.5, cy - ps * 0.5)
+            self._eye_pupil.size = (ps, ps)
+            if self._password_visible:
+                self._eye_color.rgba = (0.35, 0.88, 1.0, 0.95)
+                self._eye_slash.points = [0, 0, 0, 0]
+            else:
+                self._eye_color.rgba = (0.82, 0.93, 1.0, 0.62)
+                self._eye_slash.points = [cx - lw * 0.45, cy - lh * 0.85, cx + lw * 0.45, cy + lh * 0.85]
+
+        self.eye_btn.bind(pos=_sync_eye, size=_sync_eye)
+        self.eye_btn.bind(on_press=self._toggle_password_visibility)
+
         pass_wrapper.add_widget(self.password_input)
+        pass_wrapper.add_widget(self.eye_btn)
 
         def _sync_pass(*_):
             self._pass_bg.pos = pass_wrapper.pos
@@ -225,153 +330,171 @@ class SpaceLockScreen(FloatLayout):
                 pass_wrapper.height,
                 dp(11),
             )
+            self.password_input.pos = pass_wrapper.pos
+            self.password_input.size = pass_wrapper.size
+            self.eye_btn.pos = (
+                pass_wrapper.right - self.eye_btn.width - dp(6),
+                pass_wrapper.y + (pass_wrapper.height - self.eye_btn.height) * 0.5,
+            )
+            _sync_eye()
 
         pass_wrapper.bind(pos=_sync_pass, size=_sync_pass)
 
-        btn_anchor = AnchorLayout(anchor_x="center", anchor_y="center", size_hint=(1, None), height=dp(46))
-        self.login_btn = Button(
+        login_btn = Button(
             text="Log in",
-            font_size=dp(15),
+            font_size=dp(17),
             bold=True,
-            size_hint=(None, None),
-            width=dp(185),
-            height=dp(42),
+            size_hint=(1, None),
+            height=dp(50),
             background_normal="",
-            background_color=(0.04, 0.10, 0.20, 0.92),
+            background_down="",
+            background_color=(0.08, 0.45, 0.95, 0.92),
             color=(1, 1, 1, 1),
         )
-        with self.login_btn.canvas.after:
-            Color(0.20, 0.68, 1.0, 1)
-            self._btn_border = Line(
-                rounded_rectangle=(
-                    self.login_btn.x,
-                    self.login_btn.y,
-                    self.login_btn.width,
-                    self.login_btn.height,
-                    dp(9),
-                ),
-                width=dp(1.5),
-            )
+        login_btn.bind(on_press=self._verify_password)
 
-        def _sync_btn(*_):
-            self._btn_border.rounded_rectangle = (
-                self.login_btn.x,
-                self.login_btn.y,
-                self.login_btn.width,
-                self.login_btn.height,
-                dp(9),
-            )
-
-        self.login_btn.bind(pos=_sync_btn, size=_sync_btn, on_press=self._verify_password)
-        btn_anchor.add_widget(self.login_btn)
-
-        self.status_label = Label(
+        self.status_lbl = Label(
             text="",
             font_size=dp(13),
-            bold=True,
-            color=(0.45, 0.82, 1.0, 1),
-            size_hint=(1, None),
+            color=(1.0, 0.42, 0.48, 1),
+            size_hint_y=None,
             height=dp(24),
         )
 
+        card.add_widget(title_lbl)
+        card.add_widget(subtitle_lbl)
+        card.add_widget(timer_box)
         card.add_widget(pass_wrapper)
-        card.add_widget(btn_anchor)
-        card.add_widget(self.status_label)
+        card.add_widget(login_btn)
+        card.add_widget(self.status_lbl)
+
         center.add_widget(card)
-        self.add_widget(center)
+        root.add_widget(center)
+        self.add_widget(root)
 
-        Clock.schedule_interval(self._update_countdown, 1)
+        Clock.schedule_interval(self._update_countdown, 1.0)
+        self._update_countdown(0)
 
-    def _is_password_expired(self) -> bool:
-        return datetime.now() >= PASS_EXPIRY_DATE
+    def _toggle_password_visibility(self, *_):
+        self._password_visible = not self._password_visible
+        self.password_input.password = not self._password_visible
+        self.password_input.password_mask = "*"
+        current = self.password_input.text
+        self.password_input.text = ""
+        self.password_input.text = current
+        self.eye_btn.dispatch("on_size")
 
-    def _update_countdown(self, *_):
+    def _update_countdown(self, _dt):
         remaining = PASS_EXPIRY_DATE - datetime.now()
-        if remaining.total_seconds() <= 0:
-            self.timer_title.text = "STATUS"
-            self.timer_value.text = "EXPIRED"
-            self.timer_value.color = (1.0, 0.35, 0.35, 1)
-        else:
-            self.timer_value.text = format_remaining(remaining)
+        if remaining <= timedelta(0):
+            self.countdown_lbl.text = "EXPIRED"
+            self.countdown_lbl.color = (1.0, 0.35, 0.42, 1)
+            return False
+
+        total_seconds = int(remaining.total_seconds())
+        days, rem = divmod(total_seconds, 86400)
+        hours, rem = divmod(rem, 3600)
+        minutes, seconds = divmod(rem, 60)
+        self.countdown_lbl.text = f"{days:02d}d : {hours:02d}h : {minutes:02d}m : {seconds:02d}s"
 
     def _verify_password(self, *_):
-        entered = self.password_input.text.strip()
-        if self._is_password_expired():
-            self.status_label.color = (1.0, 0.35, 0.35, 1)
-            self.status_label.text = "Password disabled"
-            self.password_input.text = ""
+        if datetime.now() > PASS_EXPIRY_DATE:
+            self.status_lbl.text = "Access expired on Jan 20, 2027."
             return
 
+        entered = self.password_input.text.strip()
         if entered == ACCESS_CODE:
-            self.status_label.color = (0.35, 0.92, 0.72, 1)
-            self.status_label.text = "Access granted"
-            Clock.schedule_once(lambda *_: self.on_unlock(), 0.25)
+            self.status_lbl.text = ""
+            self.manager.current = "welcome"
         else:
-            self.status_label.color = (1.0, 0.45, 0.45, 1)
-            self.status_label.text = "Incorrect password"
-            self.password_input.text = ""
+            self.status_lbl.text = "Invalid password. Try again."
 
 
-class GiloModScreen(FloatLayout):
+class WelcomeScreen(Screen):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.add_widget(AnimatedSpaceBackground())
+        root = FloatLayout()
+        root.add_widget(SpaceBackdrop())
 
-        top_anchor = AnchorLayout(
-            anchor_x="center",
-            anchor_y="top",
-            padding=[dp(20), dp(54), dp(20), dp(0)],
-        )
-        banner = BoxLayout(
+        center = AnchorLayout(anchor_x="center", anchor_y="center", padding=[dp(24), dp(28)])
+        panel = BoxLayout(
             orientation="vertical",
-            size_hint=(1, None),
-            height=dp(74),
-            padding=[dp(18), dp(12)],
+            spacing=dp(14),
+            padding=[dp(24), dp(28)],
+            size_hint=(None, None),
+            width=min(Window.width - dp(40), dp(360)) if Window.width > 0 else dp(340),
+            height=dp(230),
         )
-        with banner.canvas.before:
-            Color(0.03, 0.09, 0.21, 0.82)
-            self._banner_bg = RoundedRectangle(pos=banner.pos, size=banner.size, radius=[dp(16)])
-            Color(0.24, 0.72, 1.0, 0.92)
-            self._banner_border = Line(
-                rounded_rectangle=(banner.x, banner.y, banner.width, banner.height, dp(16)),
-                width=dp(1.5),
+
+        with panel.canvas.before:
+            Color(0.04, 0.09, 0.22, 0.82)
+            self._bg = RoundedRectangle(pos=panel.pos, size=panel.size, radius=[dp(18)])
+            Color(0.25, 0.75, 1.0, 0.65)
+            self._border = Line(
+                rounded_rectangle=(panel.x, panel.y, panel.width, panel.height, dp(18)),
+                width=dp(1.3),
             )
 
-        def _sync_banner(*_):
-            self._banner_bg.pos = banner.pos
-            self._banner_bg.size = banner.size
-            self._banner_border.rounded_rectangle = (
-                banner.x,
-                banner.y,
-                banner.width,
-                banner.height,
-                dp(16),
-            )
+        def _sync(*_):
+            self._bg.pos = panel.pos
+            self._bg.size = panel.size
+            self._border.rounded_rectangle = (panel.x, panel.y, panel.width, panel.height, dp(18))
 
-        banner.bind(pos=_sync_banner, size=_sync_banner)
+        panel.bind(pos=_sync, size=_sync)
 
-        welcome_label = Label(
-            text="Welcome to GILO MOD",
-            font_size=dp(22),
+        welcome_lbl = Label(
+            text="GILO MOD",
+            font_size=dp(30),
             bold=True,
+            color=(0.45, 0.92, 1.0, 1),
+            size_hint_y=None,
+            height=dp(50),
+        )
+        info_lbl = Label(
+            text="Access Granted — GILO VIP Active",
+            font_size=dp(14),
+            color=(0.86, 0.95, 1.0, 0.9),
+            size_hint_y=None,
+            height=dp(30),
+        )
+        lock_btn = Button(
+            text="Lock Session",
+            font_size=dp(15),
+            bold=True,
+            size_hint=(1, None),
+            height=dp(46),
+            background_normal="",
+            background_down="",
+            background_color=(0.12, 0.35, 0.68, 0.9),
             color=(1, 1, 1, 1),
         )
-        banner.add_widget(welcome_label)
-        top_anchor.add_widget(banner)
-        self.add_widget(top_anchor)
+        lock_btn.bind(on_press=self._lock)
+
+        panel.add_widget(welcome_lbl)
+        panel.add_widget(info_lbl)
+        panel.add_widget(lock_btn)
+        center.add_widget(panel)
+        root.add_widget(center)
+        self.add_widget(root)
+
+    def _lock(self, *_):
+        lock_screen = self.manager.get_screen("lock")
+        lock_screen.password_input.text = ""
+        lock_screen.status_lbl.text = ""
+        self.manager.current = "lock"
 
 
-class HackethicsLoaderApp(App):
+class GiloVipApp(App):
     def build(self):
-        Window.clearcolor = (0.015, 0.03, 0.075, 1)
-        self.root_container = FloatLayout()
-        self.root_container.add_widget(SpaceLockScreen(on_unlock=self.open_gilo_mod))
-        return self.root_container
-
-    def open_gilo_mod(self):
-        self.root_container.clear_widgets()
-        self.root_container.add_widget(GiloModScreen())
+        self.title = APP_DISPLAY_NAME
+        icon_path = resolve_image(ICON_IMAGE_CANDIDATES)
+        if icon_path:
+            self.icon = icon_path
+        sm = ScreenManager(transition=FadeTransition(duration=0.25))
+        sm.add_widget(SpaceLockScreen(name="lock"))
+        sm.add_widget(WelcomeScreen(name="welcome"))
+        return sm
 
 
 if __name__ == "__main__":
-    HackethicsLoaderApp().run()
+    GiloVipApp().run()
