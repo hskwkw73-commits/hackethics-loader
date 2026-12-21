@@ -67,7 +67,7 @@ jobs:
               "title": "GILO VIP",
               "package.name": "gilovip",
               "package.domain": "org.gilovip138",
-              "source.include_exts": "py,png,jpg,kv,atlas",
+              "source.include_exts": "py,png,jpg,kv,atlas,json",
               "icon.filename": "%(source.dir)s/assets/app_icon.png",
               "presplash.filename": "%(source.dir)s/assets/space_bg.jpg",
               "presplash.color": "#040a16",
@@ -97,18 +97,23 @@ jobs:
           p.write_text(text, encoding="utf-8")
           EOF
 
-      - name: Ensure PUBG Global package query in manifest template
+      - name: Prepare p4a dist and inject PUBG Global queries
         run: |
+          buildozer android prepare || true
           python3 - <<'EOF'
           from pathlib import Path
 
-          for p in Path(".").rglob("AndroidManifest*.tmpl.xml"):
-              txt = p.read_text(encoding="utf-8", errors="ignore")
-              tag = '<package android:name="com.tencent.ig" />'
-              if "com.tencent.ig" not in txt and "</manifest>" in txt:
-                  queries = f"\n    <queries>\n        {tag}\n    </queries>\n</manifest>"
-                  txt = txt.replace("</manifest>", queries, 1)
-                  p.write_text(txt, encoding="utf-8")
+          tag = '<package android:name="com.tencent.ig" />'
+          patterns = ["AndroidManifest*.tmpl.xml", "AndroidManifest.xml"]
+          updated = 0
+          for pat in patterns:
+              for p in Path(".").rglob(pat):
+                  txt = p.read_text(encoding="utf-8", errors="ignore")
+                  if "com.tencent.ig" not in txt and "</manifest>" in txt:
+                      queries = f"\n    <queries>\n        {tag}\n    </queries>\n</manifest>"
+                      p.write_text(txt.replace("</manifest>", queries, 1), encoding="utf-8")
+                      updated += 1
+          print(f"Injected queries into {updated} manifest file(s)")
           EOF
 
       - name: Build debug APK
