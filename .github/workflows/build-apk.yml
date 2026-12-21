@@ -22,11 +22,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            git zip unzip curl openjdk-17-jdk \
-            autoconf automake libtool libtool-bin m4 gettext autopoint pkg-config \
-            zlib1g-dev libncurses-dev libltdl-dev cmake libffi-dev libssl-dev \
-            clang lld python3-dev
+          sudo apt-get install -y git zip unzip curl openjdk-17-jdk autoconf automake libtool libtool-bin m4 gettext autopoint pkg-config zlib1g-dev libncurses-dev libltdl-dev cmake libffi-dev libssl-dev clang lld python3-dev
           pip install --upgrade pip wheel setuptools "cython>=3.0,<3.1" buildozer
 
       - name: Setup Android SDK cmdline-tools and legacy sdkmanager shim
@@ -45,10 +41,7 @@ jobs:
           exec "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "$@"
           EOF
           chmod +x "$SDK_ROOT/tools/bin/sdkmanager"
-          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
-            "platform-tools" \
-            "platforms;android-34" \
-            "build-tools;34.0.0"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Sync buildozer.spec
         run: |
@@ -58,11 +51,9 @@ jobs:
           python3 - <<'EOF'
           from pathlib import Path
           import re
-
           p = Path("buildozer.spec")
           text = p.read_text(encoding="utf-8")
           text = re.sub(r"(?m)^android\.sdk\s*=.*\n?", "", text)
-
           settings = {
               "title": "GILO VIP",
               "package.name": "gilovip",
@@ -85,7 +76,6 @@ jobs:
               "android.archs": "arm64-v8a",
               "p4a.branch": "master",
           }
-
           for key, val in settings.items():
               pat = rf"(?m)^#?\s*\(?{re.escape(key)}\s*=.*$"
               line = f"{key} = {val}"
@@ -93,7 +83,6 @@ jobs:
                   text = re.sub(pat, line, text, count=1)
               else:
                   text = re.sub(r"(?m)^\[app\]\s*$", f"[app]\n{line}", text, count=1)
-
           p.write_text(text, encoding="utf-8")
           EOF
 
@@ -102,17 +91,12 @@ jobs:
           buildozer android prepare || true
           python3 - <<'EOF'
           from pathlib import Path
-
-          block = """    <queries>
-        <package android:name="com.tencent.ig" />
-    </queries>
-</manifest>"""
-
+          snippet = '    <queries>\n        <package android:name="com.tencent.ig" />\n    </queries>\n</manifest>'
           count = 0
           for p in Path(".").rglob("*AndroidManifest*.xml"):
               txt = p.read_text(encoding="utf-8", errors="ignore")
               if "com.tencent.ig" not in txt and "</manifest>" in txt:
-                  p.write_text(txt.replace("</manifest>", block, 1), encoding="utf-8")
+                  p.write_text(txt.replace("</manifest>", snippet, 1), encoding="utf-8")
                   count += 1
           print(f"Updated manifests: {count}")
           EOF
@@ -136,3 +120,4 @@ jobs:
         with:
           name: gilo-vip-apk
           path: bin/*.apk
+
