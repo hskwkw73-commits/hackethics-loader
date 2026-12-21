@@ -22,8 +22,8 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git zip unzip curl openjdk-17-jdk autoconf libtool pkg-config zlib1g-dev libncurses-dev cmake libffi-dev libssl-dev clang lld
-          pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer
+          sudo apt-get install -y git zip unzip curl openjdk-17-jdk autoconf libtool pkg-config zlib1g-dev libncurses-dev cmake libffi-dev libssl-dev clang lld python3-dev
+          pip install --upgrade pip wheel setuptools "cython>=3.0,<3.1" buildozer
 
       - name: Setup Android SDK cmdline-tools and legacy sdkmanager shim
         run: |
@@ -69,6 +69,7 @@ jobs:
               "android.ndk": "28c",
               "android.buildtools_version": "34.0.0",
               "android.accept_sdk_license": "True",
+              "p4a.branch": "master",
           }
 
           for key, val in settings.items():
@@ -83,7 +84,14 @@ jobs:
           EOF
 
       - name: Build debug APK
+        id: build_apk
         run: buildozer android debug
+
+      - name: Show failure summary
+        if: failure()
+        run: |
+          echo "=== Last Buildozer / p4a errors ==="
+          find .buildozer -name "*.log" -o -name "log.txt" 2>/dev/null | head -n 5 | xargs -r tail -n 60 || true
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
