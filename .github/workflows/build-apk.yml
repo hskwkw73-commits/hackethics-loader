@@ -22,7 +22,11 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git zip unzip curl openjdk-17-jdk autoconf automake libtool libtool-bin m4 gettext autopoint pkg-config zlib1g-dev libncurses-dev libltdl-dev cmake libffi-dev libssl-dev clang lld python3-dev
+          sudo apt-get install -y \
+            git zip unzip curl openjdk-17-jdk \
+            autoconf automake libtool libtool-bin m4 gettext autopoint pkg-config \
+            zlib1g-dev libncurses-dev libltdl-dev cmake libffi-dev libssl-dev \
+            clang lld python3-dev
           pip install --upgrade pip wheel setuptools "cython<3.1" buildozer
 
       - name: Setup Android SDK cmdline-tools and legacy sdkmanager shim
@@ -41,7 +45,10 @@ jobs:
           exec "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "$@"
           EOF
           chmod +x "$SDK_ROOT/tools/bin/sdkmanager"
-          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
 
       - name: Sync buildozer.spec
         run: |
@@ -51,9 +58,11 @@ jobs:
           python3 - <<'EOF'
           from pathlib import Path
           import re
+
           p = Path("buildozer.spec")
           text = p.read_text(encoding="utf-8")
           text = re.sub(r"(?m)^android\.sdk\s*=.*\n?", "", text)
+
           settings = {
               "title": "GILO VIP",
               "package.name": "gilovip",
@@ -76,29 +85,35 @@ jobs:
               "android.archs": "arm64-v8a",
               "p4a.branch": "master",
           }
-          for key, val in settings.items():
-              pat = rf"(?m)^#?\s*\(?{re.escape(key)}\s*=.*$"
-              line = f"{key} = {val}"
-              if re.search(pat, text):
-                  text = re.sub(pat, line, text, count=1)
-              else:
-                  text = re.sub(r"(?m)^\[app\]\s*$", f"[app]\n{line}", text, count=1)
-          p.write_text(text, encoding="utf-8")
-          EOF
 
-      - name: Prepare p4a dist and inject PUBG Global queries
-        run: |
-          buildozer android prepare || true
-          python3 - <<'EOF'
-          from pathlib import Path
-          snippet = '    <queries>\n        <package android:name="com.tencent.ig" />\n    </queries>\n</manifest>'
-          count = 0
-          for p in Path(".").rglob("*AndroidManifest*.xml"):
-              txt = p.read_text(encoding="utf-8", errors="ignore")
-              if "com.tencent.ig" not in txt and "</manifest>" in txt:
-                  p.write_text(txt.replace("</manifest>", snippet, 1), encoding="utf-8")
-                  count += 1
-          print(f"Updated manifests: {count}")
+          lines = text.splitlines()
+          app_idx = next((i for i, l in enumerate(lines) if l.strip() == "[app]"), None)
+          if app_idx is None:
+              lines.insert(0, "[app]")
+              app_idx = 0
+
+          end_idx = len(lines)
+          for i in range(app_idx + 1, len(lines)):
+              if re.match(r"^\s*\[[^\]]+\]\s*$", lines[i]):
+                  end_idx = i
+                  break
+
+          section = lines[app_idx + 1:end_idx]
+          present = set()
+          for i, line in enumerate(section):
+              m = re.match(r"^\s*#?\s*([A-Za-z0-9_.-]+)\s*=", line)
+              if m and m.group(1) in settings:
+                  key = m.group(1)
+                  section[i] = f"{key} = {settings[key]}"
+                  present.add(key)
+
+          for key, val in settings.items():
+              if key not in present:
+                  section.append(f"{key} = {val}")
+
+          lines = lines[:app_idx + 1] + section + lines[end_idx:]
+          p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print("queries line:", [l for l in section if l.startswith("android.queries_packages")])
           EOF
 
       - name: Build debug APK
@@ -106,6 +121,30 @@ jobs:
         run: |
           set -o pipefail
           buildozer android debug 2>&1 | tee /tmp/buildozer.log
+
+      - name: Inspect dist manifests & APK presence
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          import subprocess
+
+          base = Path(".buildozer/android/platform")
+          dists = list(base.rglob("AndroidManifest.xml")) if base.exists() else []
+          print("Manifests count:", len(dists))
+          for m in dists:
+              txt = m.read_text(encoding="utf-8", errors="ignore")
+              print(m, "has_queries=", ("<queries>" in txt), "has_ig=", ("com.tencent.ig" in txt))
+
+          apks = sorted(Path("bin").glob("*.apk"))
+          print("APKs:", [str(a) for a in apks])
+          aapt2_list = sorted(Path("/home/runner/.buildozer/android/platform/android-sdk/build-tools").glob("*/aapt2"))
+          if apks and aapt2_list:
+              res = subprocess.run([str(aapt2_list[-1]), "dump", "badging", str(apks[-1])], capture_output=True, text=True)
+              print("aapt2 rc:", res.returncode)
+              for line in res.stdout.splitlines():
+                  if line.startswith(("package:", "uses-permission:")):
+                      print(" ", line)
+          EOF
 
       - name: Dump p4a failure log
         if: failure()
