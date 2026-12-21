@@ -1,9 +1,10 @@
 [app]
-title = HackethicsLoader
-package.name = hackethicsloader
-package.domain = org.hackethics138
+title = GILO VIP
+package.name = gilovip
+package.domain = org.gilovip138
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas
+icon.filename = %(source.dir)s/assets/app_icon.png
 version = 0.1
 requirements = python3,kivy
 orientation = portrait
