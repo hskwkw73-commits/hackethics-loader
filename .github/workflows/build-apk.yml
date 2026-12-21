@@ -10,6 +10,7 @@ jobs:
       JAVA_HOME: /usr/lib/jvm/temurin-17-jdk-amd64
       ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
       ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -144,6 +145,27 @@ jobs:
               for line in res.stdout.splitlines():
                   if line.startswith(("package:", "uses-permission:")):
                       print(" ", line)
+          EOF
+
+      - name: Check queries in built APK
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          import subprocess
+
+          aapt2 = sorted(Path("/home/runner/.buildozer/android/platform/android-sdk/build-tools").glob("*/aapt2"))
+          apks = sorted(Path("bin").glob("*.apk"))
+          if not aapt2 or not apks:
+              print("No aapt2 or APK found")
+              raise SystemExit(0)
+
+          out = subprocess.run(
+              [str(aapt2[-1]), "dump", "xmltree", str(apks[-1]), "--file", "AndroidManifest.xml"],
+              capture_output=True, text=True
+          )
+          text = out.stdout or out.stderr
+          print("HAS_QUERIES:", "queries" in text.lower())
+          print("HAS_PUBG_IG:", "com.tencent.ig" in text.lower())
           EOF
 
       - name: Dump p4a failure log
