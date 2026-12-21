@@ -1,5 +1,7 @@
 import math
 import random
+import shutil
+import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -14,12 +16,18 @@ from kivy.uix.button import Button
 from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.image import Image
 from kivy.uix.label import Label
+from kivy.uix.modalview import ModalView
 from kivy.uix.screenmanager import FadeTransition, Screen, ScreenManager
 from kivy.uix.textinput import TextInput
+from kivy.utils import platform
 
 APP_DISPLAY_NAME = "GILO VIP"
 ACCESS_CODE = "GILO-VIP"
 PASS_EXPIRY_DATE = datetime(2027, 1, 20, 23, 59, 59)
+
+PUBG_GLOBAL_PACKAGE = "com.tencent.ig"
+TARGET_PAYLOAD_FILENAME = "gilo_vip_module.bin"
+
 SPACE_IMAGE_CANDIDATES = [
     Path("assets/space_bg.jpg"),
     Path("assets/space_bg.png"),
@@ -30,6 +38,60 @@ ICON_IMAGE_CANDIDATES = [
     Path("assets/app_icon.png"),
     Path("assets/app_icon.jpg"),
 ]
+PUBG_ICON_CANDIDATES = [
+    Path("assets/pubg_global.png"),
+    Path("assets/pubg_global.jpg"),
+    Path("assets/pubg_icon.png"),
+]
+
+STRINGS = {
+    "en": {
+        "settings_title": "Settings",
+        "language_label": "App Language",
+        "lang_en": "English",
+        "lang_ar": "العربية",
+        "close": "Close",
+        "access_remaining": "ACCESS REMAINING",
+        "toggle_hint": "Tap here to activate",
+        "status_on": "ON",
+        "status_off": "OFF",
+        "game_name": "PUBG MOBILE",
+        "game_type": "Global",
+        "play_now": "Play Now",
+        "download_update": "Download Update",
+        "lock_session": "Lock Session",
+        "payload_enabled": "Payload activated ({file}).",
+        "payload_disabled": "Payload deactivated.",
+        "payload_missing": "Add {file} to updates folder first.",
+        "update_done": "Copied {count} update file(s) to app.",
+        "update_none": "No update files found in Download/GILO_VIP_UPDATE.",
+        "launch_ok": "Launching PUBG MOBILE Global...",
+        "launch_fail": "PUBG MOBILE Global not installed or blocked.",
+    },
+    "ar": {
+        "settings_title": "الإعدادات",
+        "language_label": "لغة التطبيق",
+        "lang_en": "English",
+        "lang_ar": "العربية",
+        "close": "إغلاق",
+        "access_remaining": "الوقت المتبقي",
+        "toggle_hint": "للتفعيل اضغط هنا",
+        "status_on": "مفعّل",
+        "status_off": "متوقف",
+        "game_name": "PUBG MOBILE",
+        "game_type": "Global",
+        "play_now": "Play Now",
+        "download_update": "Download Update",
+        "lock_session": "قفل الجلسة",
+        "payload_enabled": "تم تفعيل الملف ({file}).",
+        "payload_disabled": "تم إيقاف التفعيل.",
+        "payload_missing": "أضف الملف {file} داخل مجلد التحديث أولاً.",
+        "update_done": "تم نسخ {count} ملف تحديث إلى التطبيق.",
+        "update_none": "لا توجد ملفات تحديث في Download/GILO_VIP_UPDATE.",
+        "launch_ok": "جاري فتح ببجي موبايل العالمية...",
+        "launch_fail": "اللعبة غير مثبتة أو تعذر فتحها.",
+    },
+}
 
 
 def resolve_image(candidates):
@@ -409,72 +471,492 @@ class SpaceLockScreen(Screen):
             self.status_lbl.text = "Invalid password. Try again."
 
 
+class GoldPillButton(Button):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.background_normal = ""
+        self.background_down = ""
+        self.background_color = (0, 0, 0, 0)
+        self.color = (1, 1, 1, 1)
+        self.bold = True
+        with self.canvas.before:
+            self._fill_color = Color(0.84, 0.64, 0.14, 0.94)
+            self._pill = RoundedRectangle(pos=self.pos, size=self.size, radius=[self.height * 0.5])
+            Color(1.0, 0.87, 0.45, 0.95)
+            self._border = Line(
+                rounded_rectangle=(self.x, self.y, self.width, self.height, self.height * 0.5),
+                width=dp(1.4),
+            )
+        self.bind(pos=self._sync_pill, size=self._sync_pill)
+
+    def _sync_pill(self, *_):
+        r = self.height * 0.5
+        self._pill.pos = self.pos
+        self._pill.size = self.size
+        self._pill.radius = [r]
+        self._border.rounded_rectangle = (self.x, self.y, self.width, self.height, r)
+
+
 class WelcomeScreen(Screen):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        self._payload_active = False
+
         root = FloatLayout()
         root.add_widget(SpaceBackdrop())
 
-        center = AnchorLayout(anchor_x="center", anchor_y="center", padding=[dp(24), dp(28)])
-        panel = BoxLayout(
+        main_col = BoxLayout(
             orientation="vertical",
             spacing=dp(14),
-            padding=[dp(24), dp(28)],
+            padding=[dp(18), dp(20), dp(18), dp(20)],
+            size_hint=(1, 1),
+        )
+
+        top_bar = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44))
+        top_bar.add_widget(Label(size_hint_x=1))
+
+        self.settings_btn = Button(
+            text="",
             size_hint=(None, None),
-            width=min(Window.width - dp(40), dp(360)) if Window.width > 0 else dp(340),
-            height=dp(230),
+            size=(dp(44), dp(44)),
+            background_normal="",
+            background_down="",
+            background_color=(0.04, 0.09, 0.20, 0.72),
         )
-
-        with panel.canvas.before:
-            Color(0.04, 0.09, 0.22, 0.82)
-            self._bg = RoundedRectangle(pos=panel.pos, size=panel.size, radius=[dp(18)])
-            Color(0.25, 0.75, 1.0, 0.65)
-            self._border = Line(
-                rounded_rectangle=(panel.x, panel.y, panel.width, panel.height, dp(18)),
-                width=dp(1.3),
+        with self.settings_btn.canvas.before:
+            Color(0.92, 0.76, 0.28, 0.85)
+            self._gear_ring_bg = Line(
+                rounded_rectangle=(
+                    self.settings_btn.x,
+                    self.settings_btn.y,
+                    self.settings_btn.width,
+                    self.settings_btn.height,
+                    dp(12),
+                ),
+                width=dp(1.2),
             )
+        with self.settings_btn.canvas.after:
+            Color(0.96, 0.84, 0.42, 1)
+            self._gear_circle = Line(circle=(0, 0, dp(9)), width=dp(2.0))
+            self._gear_teeth = []
+            for _ in range(6):
+                self._gear_teeth.append(Line(points=[0, 0, 0, 0], width=dp(2.0)))
+        self.settings_btn.bind(pos=self._sync_gear, size=self._sync_gear)
+        self.settings_btn.bind(on_press=self._open_settings_modal)
+        top_bar.add_widget(self.settings_btn)
+        main_col.add_widget(top_bar)
 
-        def _sync(*_):
-            self._bg.pos = panel.pos
-            self._bg.size = panel.size
-            self._border.rounded_rectangle = (panel.x, panel.y, panel.width, panel.height, dp(18))
-
-        panel.bind(pos=_sync, size=_sync)
-
-        welcome_lbl = Label(
-            text="GILO MOD",
-            font_size=dp(30),
-            bold=True,
-            color=(0.45, 0.92, 1.0, 1),
-            size_hint_y=None,
-            height=dp(50),
+        timer_anchor = AnchorLayout(anchor_x="center", anchor_y="center", size_hint_y=None, height=dp(68))
+        timer_box = BoxLayout(
+            orientation="vertical",
+            size_hint=(None, None),
+            size=(dp(260), dp(64)),
+            padding=[dp(12), dp(6)],
         )
-        info_lbl = Label(
-            text="Access Granted — GILO VIP Active",
-            font_size=dp(14),
-            color=(0.86, 0.95, 1.0, 0.9),
+        with timer_box.canvas.before:
+            Color(0.02, 0.06, 0.14, 0.85)
+            self._timer_bg = RoundedRectangle(pos=timer_box.pos, size=timer_box.size, radius=[dp(12)])
+            Color(0.22, 0.68, 1.0, 0.75)
+            self._timer_border = Line(
+                rounded_rectangle=(timer_box.x, timer_box.y, timer_box.width, timer_box.height, dp(12)),
+                width=dp(1.2),
+            )
+        timer_box.bind(
+            pos=lambda *_: setattr(self._timer_bg, "pos", timer_box.pos)
+            or setattr(
+                self._timer_border,
+                "rounded_rectangle",
+                (timer_box.x, timer_box.y, timer_box.width, timer_box.height, dp(12)),
+            ),
+            size=lambda *_: setattr(self._timer_bg, "size", timer_box.size)
+            or setattr(
+                self._timer_border,
+                "rounded_rectangle",
+                (timer_box.x, timer_box.y, timer_box.width, timer_box.height, dp(12)),
+            ),
+        )
+        self.timer_caption = Label(
+            text=STRINGS["en"]["access_remaining"],
+            font_size=dp(10),
+            color=(0.65, 0.85, 1.0, 0.85),
+            size_hint_y=None,
+            height=dp(16),
+        )
+        self.countdown_lbl = Label(
+            text="00d : 00h : 00m : 00s",
+            font_size=dp(16),
+            bold=True,
+            color=(0.35, 0.92, 1.0, 1),
             size_hint_y=None,
             height=dp(30),
         )
-        lock_btn = Button(
-            text="Lock Session",
-            font_size=dp(15),
+        timer_box.add_widget(self.timer_caption)
+        timer_box.add_widget(self.countdown_lbl)
+        timer_anchor.add_widget(timer_box)
+        main_col.add_widget(timer_anchor)
+
+        toggle_anchor = AnchorLayout(anchor_x="center", anchor_y="center", size_hint_y=None, height=dp(52))
+        toggle_row = BoxLayout(
+            orientation="horizontal",
+            spacing=dp(12),
+            size_hint=(None, None),
+            size=(dp(290), dp(46)),
+        )
+        self.toggle_btn = Button(
+            text="OFF",
+            font_size=dp(14),
             bold=True,
-            size_hint=(1, None),
-            height=dp(46),
+            size_hint=(None, None),
+            size=(dp(94), dp(44)),
             background_normal="",
             background_down="",
-            background_color=(0.12, 0.35, 0.68, 0.9),
+            background_color=(0, 0, 0, 0),
             color=(1, 1, 1, 1),
         )
-        lock_btn.bind(on_press=self._lock)
+        with self.toggle_btn.canvas.before:
+            self._toggle_color = Color(0.82, 0.14, 0.20, 0.96)
+            self._toggle_bg = RoundedRectangle(pos=self.toggle_btn.pos, size=self.toggle_btn.size, radius=[dp(22)])
+        self.toggle_btn.bind(
+            pos=lambda *_: setattr(self._toggle_bg, "pos", self.toggle_btn.pos),
+            size=lambda *_: setattr(self._toggle_bg, "size", self.toggle_btn.size),
+        )
+        self.toggle_btn.bind(on_press=self._toggle_payload)
 
-        panel.add_widget(welcome_lbl)
-        panel.add_widget(info_lbl)
-        panel.add_widget(lock_btn)
-        center.add_widget(panel)
-        root.add_widget(center)
+        self.toggle_hint_lbl = Label(
+            text=STRINGS["en"]["toggle_hint"],
+            font_size=dp(14),
+            bold=True,
+            color=(0.95, 0.98, 1.0, 1),
+            halign="left",
+            valign="middle",
+        )
+        self.toggle_hint_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+
+        toggle_row.add_widget(self.toggle_btn)
+        toggle_row.add_widget(self.toggle_hint_lbl)
+        toggle_anchor.add_widget(toggle_row)
+        main_col.add_widget(toggle_anchor)
+
+        center_card_anchor = AnchorLayout(anchor_x="center", anchor_y="center", size_hint_y=1)
+        self.game_card = FloatLayout(
+            size_hint=(None, None),
+            size=(min(Window.width - dp(36), dp(376)) if Window.width > 0 else dp(350), dp(268)),
+        )
+        with self.game_card.canvas.before:
+            Color(1.0, 1.0, 1.0, 0.20)
+            self._card_fill = Rectangle(pos=self.game_card.pos, size=self.game_card.size)
+            Color(0.95, 0.78, 0.26, 0.95)
+            self._corner_tl = Rectangle(pos=(0, 0), size=(dp(14), dp(14)))
+            self._corner_tr = Rectangle(pos=(0, 0), size=(dp(14), dp(14)))
+            self._corner_bl = Rectangle(pos=(0, 0), size=(dp(14), dp(14)))
+            self._corner_br = Rectangle(pos=(0, 0), size=(dp(14), dp(14)))
+        self.game_card.bind(pos=self._sync_game_card, size=self._sync_game_card)
+
+        card_content = BoxLayout(
+            orientation="vertical",
+            spacing=dp(18),
+            padding=[dp(18), dp(22), dp(18), dp(20)],
+            size_hint=(1, 1),
+        )
+
+        game_header = BoxLayout(orientation="horizontal", spacing=dp(14), size_hint_y=None, height=dp(84))
+        pubg_icon_path = resolve_image(PUBG_ICON_CANDIDATES)
+        if pubg_icon_path:
+            pubg_widget = Image(
+                source=pubg_icon_path,
+                size_hint=(None, None),
+                size=(dp(76), dp(76)),
+                allow_stretch=True,
+            )
+        else:
+            pubg_widget = Label(
+                text="PUBG",
+                font_size=dp(15),
+                bold=True,
+                color=(1.0, 0.85, 0.35, 1),
+                size_hint=(None, None),
+                size=(dp(76), dp(76)),
+            )
+            with pubg_widget.canvas.before:
+                Color(0.08, 0.12, 0.22, 0.92)
+                self._pubg_fallback = RoundedRectangle(pos=pubg_widget.pos, size=pubg_widget.size, radius=[dp(14)])
+            pubg_widget.bind(
+                pos=lambda *_: setattr(self._pubg_fallback, "pos", pubg_widget.pos),
+                size=lambda *_: setattr(self._pubg_fallback, "size", pubg_widget.size),
+            )
+
+        game_meta = BoxLayout(orientation="vertical", spacing=dp(2))
+        self.game_title_lbl = Label(
+            text=STRINGS["en"]["game_name"],
+            font_size=dp(21),
+            bold=True,
+            color=(1, 1, 1, 1),
+            halign="left",
+            valign="bottom",
+            size_hint_y=None,
+            height=dp(36),
+        )
+        self.game_type_lbl = Label(
+            text=STRINGS["en"]["game_type"],
+            font_size=dp(14),
+            color=(0.95, 0.97, 1.0, 0.92),
+            halign="left",
+            valign="top",
+            size_hint_y=None,
+            height=dp(26),
+        )
+        self.game_title_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+        self.game_type_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+        game_meta.add_widget(self.game_title_lbl)
+        game_meta.add_widget(self.game_type_lbl)
+
+        game_header.add_widget(pubg_widget)
+        game_header.add_widget(game_meta)
+        card_content.add_widget(game_header)
+
+        self.play_btn = GoldPillButton(text=STRINGS["en"]["play_now"], font_size=dp(17), size_hint=(1, None), height=dp(50))
+        self.play_btn.bind(on_press=self._launch_pubg_global)
+
+        self.update_btn = GoldPillButton(
+            text=STRINGS["en"]["download_update"],
+            font_size=dp(16),
+            size_hint=(1, None),
+            height=dp(50),
+        )
+        self.update_btn.bind(on_press=self._download_update_files)
+
+        card_content.add_widget(self.play_btn)
+        card_content.add_widget(self.update_btn)
+        self.game_card.add_widget(card_content)
+        center_card_anchor.add_widget(self.game_card)
+        main_col.add_widget(center_card_anchor)
+
+        bottom_box = BoxLayout(orientation="vertical", spacing=dp(8), size_hint_y=None, height=dp(76))
+        self.feedback_lbl = Label(
+            text="",
+            font_size=dp(13),
+            color=(0.96, 0.88, 0.55, 1),
+            size_hint_y=None,
+            height=dp(24),
+        )
+        self.lock_btn = Button(
+            text=STRINGS["en"]["lock_session"],
+            font_size=dp(14),
+            bold=True,
+            size_hint=(1, None),
+            height=dp(44),
+            background_normal="",
+            background_down="",
+            background_color=(0.12, 0.35, 0.68, 0.88),
+            color=(1, 1, 1, 1),
+        )
+        self.lock_btn.bind(on_press=self._lock)
+        bottom_box.add_widget(self.feedback_lbl)
+        bottom_box.add_widget(self.lock_btn)
+        main_col.add_widget(bottom_box)
+
+        root.add_widget(main_col)
         self.add_widget(root)
+
+        Clock.schedule_interval(self._update_countdown, 1.0)
+        self._update_countdown(0)
+        self._refresh_toggle_ui()
+
+    def _sync_gear(self, *_):
+        bx, by = self.settings_btn.pos
+        bw, bh = self.settings_btn.size
+        self._gear_ring_bg.rounded_rectangle = (bx, by, bw, bh, dp(12))
+        cx = bx + bw * 0.5
+        cy = by + bh * 0.5
+        r_inner = dp(7.5)
+        r_outer = dp(12.5)
+        self._gear_circle.circle = (cx, cy, r_inner)
+        for idx, tooth in enumerate(self._gear_teeth):
+            ang = idx * (math.tau / 6.0)
+            x1 = cx + math.cos(ang) * r_inner
+            y1 = cy + math.sin(ang) * r_inner
+            x2 = cx + math.cos(ang) * r_outer
+            y2 = cy + math.sin(ang) * r_outer
+            tooth.points = [x1, y1, x2, y2]
+
+    def _sync_game_card(self, *_):
+        x, y = self.game_card.pos
+        w, h = self.game_card.size
+        s = dp(14)
+        self._card_fill.pos = (x, y)
+        self._card_fill.size = (w, h)
+        self._corner_tl.pos = (x, y + h - s)
+        self._corner_tr.pos = (x + w - s, y + h - s)
+        self._corner_bl.pos = (x, y)
+        self._corner_br.pos = (x + w - s, y)
+
+    def _lang(self):
+        app = App.get_running_app()
+        return getattr(app, "language", "en")
+
+    def apply_language(self, lang_code):
+        app = App.get_running_app()
+        app.language = lang_code if lang_code in STRINGS else "en"
+        t = STRINGS[app.language]
+        self.timer_caption.text = t["access_remaining"]
+        self.toggle_hint_lbl.text = t["toggle_hint"]
+        self.game_title_lbl.text = t["game_name"]
+        self.game_type_lbl.text = t["game_type"]
+        self.play_btn.text = t["play_now"]
+        self.update_btn.text = t["download_update"]
+        self.lock_btn.text = t["lock_session"]
+        self._refresh_toggle_ui()
+
+    def _open_settings_modal(self, *_):
+        lang = self._lang()
+        t = STRINGS[lang]
+        modal = ModalView(size_hint=(0.82, None), height=dp(230), background_color=(0, 0, 0, 0.55))
+        box = BoxLayout(orientation="vertical", spacing=dp(12), padding=[dp(18), dp(18)])
+        with box.canvas.before:
+            Color(0.05, 0.10, 0.23, 0.96)
+            bg = RoundedRectangle(pos=box.pos, size=box.size, radius=[dp(16)])
+            Color(0.95, 0.78, 0.26, 0.85)
+            border = Line(rounded_rectangle=(box.x, box.y, box.width, box.height, dp(16)), width=dp(1.2))
+        box.bind(
+            pos=lambda *_: setattr(bg, "pos", box.pos)
+            or setattr(border, "rounded_rectangle", (box.x, box.y, box.width, box.height, dp(16))),
+            size=lambda *_: setattr(bg, "size", box.size)
+            or setattr(border, "rounded_rectangle", (box.x, box.y, box.width, box.height, dp(16))),
+        )
+        title = Label(text=t["settings_title"], font_size=dp(19), bold=True, color=(1.0, 0.86, 0.40, 1), size_hint_y=None, height=dp(30))
+        sub = Label(text=t["language_label"], font_size=dp(13), color=(0.85, 0.93, 1.0, 1), size_hint_y=None, height=dp(22))
+
+        btns = BoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(46))
+        en_btn = Button(
+            text=t["lang_en"],
+            background_normal="",
+            background_color=(0.14, 0.45, 0.85, 1) if lang == "en" else (0.12, 0.18, 0.30, 0.9),
+        )
+        ar_btn = Button(
+            text=t["lang_ar"],
+            background_normal="",
+            background_color=(0.14, 0.45, 0.85, 1) if lang == "ar" else (0.12, 0.18, 0.30, 0.9),
+        )
+
+        def _choose(code):
+            self.apply_language(code)
+            modal.dismiss()
+
+        en_btn.bind(on_press=lambda *_: _choose("en"))
+        ar_btn.bind(on_press=lambda *_: _choose("ar"))
+        btns.add_widget(en_btn)
+        btns.add_widget(ar_btn)
+
+        close_btn = Button(text=t["close"], size_hint_y=None, height=dp(40), background_normal="", background_color=(0.25, 0.28, 0.36, 0.9))
+        close_btn.bind(on_press=lambda *_: modal.dismiss())
+
+        box.add_widget(title)
+        box.add_widget(sub)
+        box.add_widget(btns)
+        box.add_widget(close_btn)
+        modal.add_widget(box)
+        modal.open()
+
+    def _app_storage_dirs(self):
+        app = App.get_running_app()
+        base = Path(app.user_data_dir)
+        updates_dir = base / "updates"
+        active_dir = base / "active"
+        updates_dir.mkdir(parents=True, exist_ok=True)
+        active_dir.mkdir(parents=True, exist_ok=True)
+        return updates_dir, active_dir
+
+    def _refresh_toggle_ui(self):
+        t = STRINGS[self._lang()]
+        if self._payload_active:
+            self._toggle_color.rgba = (0.12, 0.72, 0.34, 0.96)
+            self.toggle_btn.text = t["status_on"]
+        else:
+            self._toggle_color.rgba = (0.82, 0.14, 0.20, 0.96)
+            self.toggle_btn.text = t["status_off"]
+
+    def _toggle_payload(self, *_):
+        t = STRINGS[self._lang()]
+        updates_dir, active_dir = self._app_storage_dirs()
+        src_file = updates_dir / TARGET_PAYLOAD_FILENAME
+        dst_file = active_dir / TARGET_PAYLOAD_FILENAME
+
+        if not self._payload_active:
+            if not src_file.exists():
+                self.feedback_lbl.text = t["payload_missing"].format(file=TARGET_PAYLOAD_FILENAME)
+                return
+            shutil.copy2(src_file, dst_file)
+            self._payload_active = True
+            self.feedback_lbl.text = t["payload_enabled"].format(file=TARGET_PAYLOAD_FILENAME)
+        else:
+            if dst_file.exists():
+                dst_file.unlink()
+            self._payload_active = False
+            self.feedback_lbl.text = t["payload_disabled"]
+
+        self._refresh_toggle_ui()
+
+    def _download_update_files(self, *_):
+        t = STRINGS[self._lang()]
+        updates_dir, _ = self._app_storage_dirs()
+        candidate_dirs = [
+            Path("/storage/emulated/0/Download/GILO_VIP_UPDATE"),
+            Path("/sdcard/Download/GILO_VIP_UPDATE"),
+            Path("assets/updates"),
+        ]
+        copied = 0
+        for cdir in candidate_dirs:
+            if cdir.exists() and cdir.is_dir():
+                for item in cdir.iterdir():
+                    if item.is_file():
+                        shutil.copy2(item, updates_dir / item.name)
+                        copied += 1
+
+        if copied > 0:
+            self.feedback_lbl.text = t["update_done"].format(count=copied)
+        else:
+            self.feedback_lbl.text = t["update_none"]
+
+    def _launch_pubg_global(self, *_):
+        t = STRINGS[self._lang()]
+        if platform == "android":
+            try:
+                from jnius import autoclass
+
+                PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                activity = PythonActivity.mActivity
+                pm = activity.getPackageManager()
+                intent = pm.getLaunchIntentForPackage(PUBG_GLOBAL_PACKAGE)
+                if intent is not None:
+                    Intent = autoclass("android.content.Intent")
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    activity.startActivity(intent)
+                    self.feedback_lbl.text = t["launch_ok"]
+                    return
+            except Exception:
+                pass
+            try:
+                subprocess.Popen(
+                    ["monkey", "-p", PUBG_GLOBAL_PACKAGE, "-c", "android.intent.category.LAUNCHER", "1"]
+                )
+                self.feedback_lbl.text = t["launch_ok"]
+                return
+            except Exception:
+                pass
+        self.feedback_lbl.text = t["launch_fail"]
+
+    def _update_countdown(self, _dt):
+        remaining = PASS_EXPIRY_DATE - datetime.now()
+        if remaining <= timedelta(0):
+            self.countdown_lbl.text = "EXPIRED"
+            self.countdown_lbl.color = (1.0, 0.35, 0.42, 1)
+            return False
+
+        total_seconds = int(remaining.total_seconds())
+        days, rem = divmod(total_seconds, 86400)
+        hours, rem = divmod(rem, 3600)
+        minutes, seconds = divmod(rem, 60)
+        self.countdown_lbl.text = f"{days:02d}d : {hours:02d}h : {minutes:02d}m : {seconds:02d}s"
 
     def _lock(self, *_):
         lock_screen = self.manager.get_screen("lock")
@@ -484,6 +966,10 @@ class WelcomeScreen(Screen):
 
 
 class GiloVipApp(App):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.language = "en"
+
     def build(self):
         self.title = APP_DISPLAY_NAME
         icon_path = resolve_image(ICON_IMAGE_CANDIDATES)
