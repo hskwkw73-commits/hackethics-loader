@@ -7,16 +7,17 @@ from kivy.app import App
 from kivy.clock import Clock, mainthread
 from kivy.core.text import Label as CoreLabel
 from kivy.core.window import Window
-from kivy.graphics import Color, Line, Rectangle
+from kivy.graphics import Color, Line, Rectangle, RoundedRectangle
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.image import Image
 from kivy.uix.label import Label
+from kivy.uix.modalview import ModalView
 from kivy.uix.screenmanager import FadeTransition, Screen, ScreenManager
 from kivy.uix.textinput import TextInput
-from kivy.uix.togglebutton import ToggleButton
+from kivy.uix.widget import Widget
 from kivy.utils import platform
 
 GAME_PACKAGE = "com.tencent.ig"
@@ -25,54 +26,49 @@ ACCESS_CODE = "GILO-VIP"
 MAX_ATTEMPTS = 3
 LOCKOUT_SECONDS = 300
 
-STRINGS = {
-    "en": {
-        "welcome_title": "WELCOME TO GILO VIP",
-        "welcome_sub": "Preparing PUBG Mobile loader...",
-        "login_title": "GILO VIP LOGIN",
-        "password_hint": "Enter VIP Key",
-        "show_pass": "Show",
-        "hide_pass": "Hide",
-        "unlock": "UNLOCK",
-        "locked": "Locked. Wait {sec}s",
-        "wrong_key": "Invalid key ({left} left)",
-        "main_title": "GILO VIP PANEL",
-        "game_name": "PUBG MOBILE GLOBAL",
-        "play_now": "Play Now",
-        "game_files": "Game Files",
-        "lang_btn": "العربية",
-        "launching": "Launching PUBG Mobile...",
-        "not_installed": "Game not found; Play Store opened.",
-        "android_only": "Launching is supported on Android only.",
-        "activity_err": "Could not launch activity (com.tencent.ig).",
-        "files_opened": "Opening game files link...",
-        "activation_hook_on": "Activation hook: ON",
-        "activation_hook_off": "Activation hook: OFF",
-    },
-    "ar": {
-        "welcome_title": "مرحباً بك في GILO VIP",
-        "welcome_sub": "جاري تجهيز واجهة ببجي موبايل...",
-        "login_title": "دخول GILO VIP",
-        "password_hint": "أدخل رمز الدخول",
-        "show_pass": "إظهار",
-        "hide_pass": "إخفاء",
-        "unlock": "دخول",
-        "locked": "مقفل. انتظر {sec} ثانية",
-        "wrong_key": "رمز غير صحيح (المتبقي {left})",
-        "main_title": "لوحة GILO VIP",
-        "game_name": "ببجي موبايل العالمية",
-        "play_now": "العب الآن",
-        "game_files": "ملفات اللعبة",
-        "lang_btn": "English",
-        "launching": "جاري فتح ببجي موبايل العالمية...",
-        "not_installed": "اللعبة غير ظاهرة؛ تم فتح المتجر.",
-        "android_only": "تشغيل اللعبة متاح على أندرويد فقط.",
-        "activity_err": "تعذر العثور على نشاط التشغيل (com.tencent.ig).",
-        "files_opened": "جاري فتح رابط ملفات اللعبة...",
-        "activation_hook_on": "ربط ملف التفعيل: مفعل",
-        "activation_hook_off": "ربط ملف التفعيل: متوقف",
-    },
+UI_TEXT = {
+    "welcome_title": "WELCOME TO GILO VIP",
+    "welcome_sub": "Loading VIP loader...",
+    "timer_ready": "COOLDOWN: READY",
+    "timer_lock": "COOLDOWN: {mm:02d}:{ss:02d}",
+    "pass_hint": "Password",
+    "eye_show": "EYE",
+    "eye_hide": "HIDE",
+    "login_btn": "LOGIN",
+    "wrong_pass": "Invalid password ({left} tries left)",
+    "locked_msg": "Locked. Wait {sec}s",
+    "toggle_on": "ACTIVATED",
+    "toggle_off": "DEACTIVATED",
+    "activate_hint": "Tap here to activate",
+    "panel_welcome": "WELCOME",
+    "game_title": "PUBG MOBILE",
+    "game_sub": "GLOBAL VERSION",
+    "launch_btn": "LAUNCH GAME",
+    "files_btn": "DOWNLOAD GAME FILES",
+    "settings_title": "LANGUAGE SETTINGS",
+    "lang_en": "English",
+    "lang_ar": "العربية",
+    "launching": "Launching PUBG Mobile...",
+    "not_installed": "Game not found; Play Store opened.",
+    "android_only": "Android only.",
+    "activity_err": "Failed to launch com.tencent.ig.",
+    "files_msg": "Opening game files...",
+    "hook_on_toast": "Activation hook: ON",
+    "hook_off_toast": "Activation hook: OFF",
 }
+
+
+def shape_arabic(text: str) -> str:
+    if not text:
+        return text
+    try:
+        import arabic_reshaper
+        from bidi.algorithm import get_display
+
+        reshaped = arabic_reshaper.reshape(text)
+        return get_display(reshaped)
+    except Exception:
+        return text
 
 
 def _can_render_font(font_path: str) -> bool:
@@ -95,7 +91,6 @@ def resolve_arabic_font() -> str | None:
         "/system/fonts/NotoSansArabic-Regular.ttf",
         "/system/fonts/NotoSansArabic-UI-Regular.ttf",
         "/system/fonts/DroidSansArabic.ttf",
-        "/system/fonts/Roboto-Regular.ttf",
     ]
     for path in candidates:
         if _can_render_font(path):
@@ -137,14 +132,10 @@ def _open_url_android(url: str) -> bool:
     return False
 
 
-def launch_pubg_mobile(app_instance) -> None:
-    lang = app_instance.state.get("lang", "ar")
-    s = STRINGS.get(lang, STRINGS["ar"])
-
+def launch_pubg_mobile() -> None:
     if platform != "android":
-        _toast(s["android_only"])
+        _toast(UI_TEXT["android_only"])
         return
-
     try:
         from jnius import autoclass
 
@@ -158,158 +149,233 @@ def launch_pubg_mobile(app_instance) -> None:
 
         if launch_intent is not None:
             launch_intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            _toast(s["launching"])
+            _toast(UI_TEXT["launching"])
             activity.startActivity(launch_intent)
             return
 
-        _toast(s["not_installed"])
-        market_intent = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse(f"market://details?id={GAME_PACKAGE}"),
-        )
+        _toast(UI_TEXT["not_installed"])
+        market_intent = Intent(Intent.ACTION_VIEW, Uri.parse(f"market://details?id={GAME_PACKAGE}"))
         market_intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try:
             activity.startActivity(market_intent)
         except Exception:
             _open_url_android(f"https://play.google.com/store/apps/details?id={GAME_PACKAGE}")
     except Exception:
-        _toast(s["activity_err"])
+        _toast(UI_TEXT["activity_err"])
 
 
-class GoldCard(BoxLayout):
+class TimerBox(BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.orientation = "vertical"
-        self.padding = dp(18)
-        self.spacing = dp(12)
+        self.orientation = "horizontal"
+        self.size_hint = (0.86, None)
+        self.height = dp(48)
+        self.padding = (dp(12), dp(6))
         with self.canvas.before:
-            Color(0.06, 0.08, 0.14, 0.88)
-            self._bg = Rectangle(pos=self.pos, size=self.size)
-            Color(0.95, 0.76, 0.25, 0.95)
-            self._border = Line(rectangle=(self.x, self.y, self.width, self.height), width=1.4)
-        self.bind(pos=self._update_canvas, size=self._update_canvas)
+            Color(0.06, 0.09, 0.16, 0.88)
+            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
+            Color(0.95, 0.76, 0.25, 0.9)
+            self._border = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(10)), width=1.2)
+        self.bind(pos=self._sync, size=self._sync)
 
-    def _update_canvas(self, *_):
+        self.label = Label(
+            text=UI_TEXT["timer_ready"],
+            font_size=dp(15),
+            bold=True,
+            color=(1, 0.86, 0.35, 1),
+        )
+        self.add_widget(self.label)
+
+    def _sync(self, *_):
         self._bg.pos = self.pos
         self._bg.size = self.size
-        self._border.rectangle = (self.x, self.y, self.width, self.height)
+        self._border.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(10))
+
+
+class PillButton(Button):
+    def __init__(self, fill_rgba=(0.95, 0.76, 0.25, 1), text_rgba=(0.05, 0.07, 0.12, 1), **kwargs):
+        super().__init__(**kwargs)
+        self.background_normal = ""
+        self.background_down = ""
+        self.background_color = (0, 0, 0, 0)
+        self.color = text_rgba
+        self._fill = list(fill_rgba)
+        with self.canvas.before:
+            self._col = Color(*self._fill)
+            self._rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[self.height * 0.5 if self.height else dp(24)])
+        self.bind(pos=self._sync, size=self._sync)
+
+    def set_fill(self, rgba):
+        self._fill = list(rgba)
+        self._col.rgba = self._fill
+
+    def _sync(self, *_):
+        r = min(self.height * 0.5, self.width * 0.5)
+        self._rect.pos = self.pos
+        self._rect.size = self.size
+        self._rect.radius = [r]
+
+
+class GoldCornerPanel(FloatLayout):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        corner_sz = dp(16)
+        with self.canvas.before:
+            Color(1, 1, 1, 0.22)
+            self._bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(14)])
+            Color(1, 1, 1, 0.75)
+            self._frame = Line(rounded_rectangle=(self.x, self.y, self.width, self.height, dp(14)), width=1.2)
+            Color(0.95, 0.76, 0.25, 1)
+            self._c_bl = Rectangle(pos=self.pos, size=(corner_sz, corner_sz))
+            self._c_br = Rectangle(pos=self.pos, size=(corner_sz, corner_sz))
+            self._c_tl = Rectangle(pos=self.pos, size=(corner_sz, corner_sz))
+            self._c_tr = Rectangle(pos=self.pos, size=(corner_sz, corner_sz))
+        self._corner_sz = corner_sz
+        self.bind(pos=self._sync, size=self._sync)
+
+    def _sync(self, *_):
+        s = self._corner_sz
+        self._bg.pos = self.pos
+        self._bg.size = self.size
+        self._frame.rounded_rectangle = (self.x, self.y, self.width, self.height, dp(14))
+        self._c_bl.pos = (self.x, self.y)
+        self._c_br.pos = (self.right - s, self.y)
+        self._c_tl.pos = (self.x, self.top - s)
+        self._c_tr.pos = (self.right - s, self.top - s)
 
 
 class SplashWelcomeScreen(Screen):
-    def __init__(self, font_name, **kwargs):
+    def __init__(self, **kwargs):
         super().__init__(**kwargs)
         root = FloatLayout()
+        bg = "assets/space_bg.jpg" if Path("assets/space_bg.jpg").exists() else "assets/app_icon.png"
+        root.add_widget(Image(source=bg, allow_stretch=True, keep_ratio=False, size_hint=(1, 1)))
 
-        bg_path = "assets/space_bg.jpg" if Path("assets/space_bg.jpg").exists() else "assets/app_icon.png"
-        bg = Image(
-            source=bg_path,
-            allow_stretch=True,
-            keep_ratio=False,
-            size_hint=(1, 1),
-            pos_hint={"x": 0, "y": 0},
-        )
-        root.add_widget(bg)
-
-        overlay = BoxLayout(
+        box = BoxLayout(
             orientation="vertical",
-            size_hint=(0.9, None),
-            height=dp(130),
+            size_hint=(0.88, None),
+            height=dp(120),
             pos_hint={"center_x": 0.5, "center_y": 0.5},
-            spacing=dp(8),
+            spacing=dp(6),
         )
-        with overlay.canvas.before:
-            Color(0.02, 0.03, 0.07, 0.62)
-            self._rect = Rectangle(pos=overlay.pos, size=overlay.size)
-        overlay.bind(pos=self._sync_rect, size=self._sync_rect)
-
-        kw = {"font_name": font_name} if font_name else {}
-        self.title_lbl = Label(
-            text="",
-            font_size=dp(26),
-            bold=True,
-            color=(1, 0.86, 0.35, 1),
-            **kw,
-        )
-        self.sub_lbl = Label(
-            text="",
-            font_size=dp(15),
-            color=(0.95, 0.96, 1, 1),
-            **kw,
-        )
-        overlay.add_widget(self.title_lbl)
-        overlay.add_widget(self.sub_lbl)
-        root.add_widget(overlay)
+        box.add_widget(Label(text=UI_TEXT["welcome_title"], font_size=dp(26), bold=True, color=(1, 0.86, 0.35, 1)))
+        box.add_widget(Label(text=UI_TEXT["welcome_sub"], font_size=dp(15), color=(1, 1, 1, 0.95)))
+        root.add_widget(box)
         self.add_widget(root)
         self._timer = None
 
-    def _sync_rect(self, instance, *_):
-        self._rect.pos = instance.pos
-        self._rect.size = instance.size
-
     def on_enter(self):
-        app = App.get_running_app()
-        s = STRINGS.get(app.state.get("lang", "ar"), STRINGS["ar"])
-        self.title_lbl.text = s["welcome_title"]
-        self.sub_lbl.text = s["welcome_sub"]
         if self._timer:
             self._timer.cancel()
-        self._timer = Clock.schedule_once(self._go_login, 2.5)
+        self._timer = Clock.schedule_once(self._next, 2.5)
 
-    def _go_login(self, *_):
+    def _next(self, *_):
         if self.manager:
             self.manager.current = "login"
 
 
 class LoginScreen(Screen):
-    def __init__(self, font_name, **kwargs):
+    def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.font_name = font_name
         root = FloatLayout()
+        bg = "assets/space_bg.jpg" if Path("assets/space_bg.jpg").exists() else "assets/app_icon.png"
+        root.add_widget(Image(source=bg, allow_stretch=True, keep_ratio=False, size_hint=(1, 1)))
 
-        bg_path = "assets/space_bg.jpg" if Path("assets/space_bg.jpg").exists() else "assets/app_icon.png"
-        root.add_widget(Image(source=bg_path, allow_stretch=True, keep_ratio=False))
+        # مستطيل العداد التنازلي في الأعلى
+        self.timer_box = TimerBox(pos_hint={"center_x": 0.5, "top": 0.93})
+        root.add_widget(self.timer_box)
 
-        card = GoldCard(size_hint=(0.88, None), height=dp(310), pos_hint={"center_x": 0.5, "center_y": 0.5})
-        kw = {"font_name": font_name} if font_name else {}
+        # منتصف الشاشة: مستطيل كلمة المرور + عين داخل نفس المستطيل
+        pass_wrap = BoxLayout(
+            orientation="horizontal",
+            size_hint=(0.86, None),
+            height=dp(54),
+            pos_hint={"center_x": 0.5, "center_y": 0.54},
+            padding=(dp(12), dp(4)),
+            spacing=dp(6),
+        )
+        with pass_wrap.canvas.before:
+            Color(0.08, 0.11, 0.18, 0.92)
+            self._p_bg = RoundedRectangle(pos=pass_wrap.pos, size=pass_wrap.size, radius=[dp(10)])
+            Color(0.95, 0.76, 0.25, 0.95)
+            self._p_br = Line(rounded_rectangle=(pass_wrap.x, pass_wrap.y, pass_wrap.width, pass_wrap.height, dp(10)), width=1.3)
+        pass_wrap.bind(pos=self._sync_pass, size=self._sync_pass)
 
-        self.title_lbl = Label(text="", font_size=dp(22), bold=True, color=(1, 0.85, 0.3, 1), **kw)
-        card.add_widget(self.title_lbl)
-
-        row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
-        self.pass_input = TextInput(password=True, multiline=False, **kw)
-        self.eye_btn = Button(text="", size_hint_x=0.3, **kw)
+        self.pass_input = TextInput(
+            hint_text=UI_TEXT["pass_hint"],
+            hint_text_color=(0.75, 0.78, 0.85, 0.55),
+            password=True,
+            password_mask="*",
+            multiline=False,
+            background_color=(0, 0, 0, 0),
+            foreground_color=(1, 1, 1, 1),
+            cursor_color=(1, 0.85, 0.3, 1),
+            font_size=dp(17),
+            valign="middle",
+        )
+        self.eye_btn = Button(
+            text=UI_TEXT["eye_show"],
+            size_hint_x=None,
+            width=dp(64),
+            background_normal="",
+            background_color=(0.95, 0.76, 0.25, 0.18),
+            color=(1, 0.86, 0.35, 1),
+            font_size=dp(13),
+            bold=True,
+        )
         self.eye_btn.bind(on_release=self.toggle_eye)
-        row.add_widget(self.pass_input)
-        row.add_widget(self.eye_btn)
-        card.add_widget(row)
+        pass_wrap.add_widget(self.pass_input)
+        pass_wrap.add_widget(self.eye_btn)
+        root.add_widget(pass_wrap)
 
-        self.unlock_btn = Button(text="", size_hint_y=None, height=dp(50), **kw)
-        self.unlock_btn.bind(on_release=self.verify_key)
-        card.add_widget(self.unlock_btn)
+        # مستطيل أصغر أسفل كلمة المرور لتسجيل الدخول
+        self.login_btn = PillButton(
+            text=UI_TEXT["login_btn"],
+            size_hint=(0.56, None),
+            height=dp(48),
+            pos_hint={"center_x": 0.5, "center_y": 0.42},
+            font_size=dp(16),
+            bold=True,
+        )
+        self.login_btn.bind(on_release=self.verify_password)
+        root.add_widget(self.login_btn)
 
-        self.status_lbl = Label(text="", font_size=dp(14), color=(1, 0.55, 0.45, 1), **kw)
-        card.add_widget(self.status_lbl)
+        self.status_lbl = Label(
+            text="",
+            size_hint=(0.9, None),
+            height=dp(32),
+            pos_hint={"center_x": 0.5, "center_y": 0.33},
+            font_size=dp(14),
+            color=(1, 0.45, 0.4, 1),
+        )
+        root.add_widget(self.status_lbl)
 
-        root.add_widget(card)
         self.add_widget(root)
-        Clock.schedule_interval(self.refresh_ui, 1)
+        Clock.schedule_interval(self.tick, 1)
+
+    def _sync_pass(self, inst, *_):
+        self._p_bg.pos = inst.pos
+        self._p_bg.size = inst.size
+        self._p_br.rounded_rectangle = (inst.x, inst.y, inst.width, inst.height, dp(10))
 
     def toggle_eye(self, *_):
         self.pass_input.password = not self.pass_input.password
-        self.refresh_ui()
+        self.eye_btn.text = UI_TEXT["eye_show"] if self.pass_input.password else UI_TEXT["eye_hide"]
 
-    def verify_key(self, *_):
+    def verify_password(self, *_):
         app = App.get_running_app()
         now = time.time()
         lock_until = float(app.state.get("lock_until", 0))
         if now < lock_until:
-            self.refresh_ui()
+            self.tick()
             return
 
         if self.pass_input.text.strip() == ACCESS_CODE:
             app.state["failed_attempts"] = 0
             app.state["lock_until"] = 0
             app.save_state()
+            self.pass_input.text = ""
+            self.status_lbl.text = ""
             self.manager.current = "main"
         else:
             attempts = int(app.state.get("failed_attempts", 0)) + 1
@@ -319,113 +385,226 @@ class LoginScreen(Screen):
             else:
                 app.state["failed_attempts"] = attempts
             app.save_state()
-            self.refresh_ui()
+            self.tick()
 
-    def refresh_ui(self, *_):
+    def tick(self, *_):
         app = App.get_running_app()
         if not app:
             return
-        lang = app.state.get("lang", "ar")
-        s = STRINGS.get(lang, STRINGS["ar"])
-        self.title_lbl.text = s["login_title"]
-        self.pass_input.hint_text = s["password_hint"]
-        self.eye_btn.text = s["show_pass"] if self.pass_input.password else s["hide_pass"]
-        self.unlock_btn.text = s["unlock"]
-
         rem = int(float(app.state.get("lock_until", 0)) - time.time())
         if rem > 0:
-            self.unlock_btn.disabled = True
-            self.status_lbl.text = s["locked"].format(sec=rem)
+            mm, ss = divmod(rem, 60)
+            self.timer_box.label.text = UI_TEXT["timer_lock"].format(mm=mm, ss=ss)
+            self.login_btn.disabled = True
+            self.status_lbl.text = UI_TEXT["locked_msg"].format(sec=rem)
         else:
-            self.unlock_btn.disabled = False
+            self.timer_box.label.text = UI_TEXT["timer_ready"]
+            self.login_btn.disabled = False
             left = MAX_ATTEMPTS - int(app.state.get("failed_attempts", 0))
-            self.status_lbl.text = "" if left == MAX_ATTEMPTS else s["wrong_key"].format(left=left)
+            self.status_lbl.text = "" if left == MAX_ATTEMPTS else UI_TEXT["wrong_pass"].format(left=left)
 
 
 class MainVipScreen(Screen):
-    def __init__(self, font_name, **kwargs):
+    def __init__(self, arabic_font: str | None, **kwargs):
         super().__init__(**kwargs)
+        self.arabic_font = arabic_font
         root = FloatLayout()
 
-        bg_path = "assets/space_bg.jpg" if Path("assets/space_bg.jpg").exists() else "assets/app_icon.png"
-        root.add_widget(Image(source=bg_path, allow_stretch=True, keep_ratio=False))
+        bg = "assets/space_bg.jpg" if Path("assets/space_bg.jpg").exists() else "assets/app_icon.png"
+        root.add_widget(Image(source=bg, allow_stretch=True, keep_ratio=False, size_hint=(1, 1)))
 
-        card = GoldCard(size_hint=(0.9, None), height=dp(390), pos_hint={"center_x": 0.5, "center_y": 0.5})
-        kw = {"font_name": font_name} if font_name else {}
+        # أيقونة الإعدادات في أعلى الشاشة
+        self.settings_btn = PillButton(
+            text="SETTINGS",
+            fill_rgba=(0.12, 0.16, 0.26, 0.92),
+            text_rgba=(1, 0.86, 0.35, 1),
+            size_hint=(None, None),
+            size=(dp(112), dp(40)),
+            pos_hint={"right": 0.94, "top": 0.96},
+            font_size=dp(13),
+            bold=True,
+        )
+        self.settings_btn.bind(on_release=self.open_settings)
+        root.add_widget(self.settings_btn)
 
-        self.title_lbl = Label(text="", font_size=dp(22), bold=True, color=(1, 0.85, 0.3, 1), **kw)
-        card.add_widget(self.title_lbl)
+        # صندوق الزمن نفسه
+        self.timer_box = TimerBox(pos_hint={"center_x": 0.5, "top": 0.88})
+        root.add_widget(self.timer_box)
 
-        game_row = BoxLayout(size_hint_y=None, height=dp(72), spacing=dp(12))
+        # زر التفعيل (أخضر/أحمر) وبجواره عبارة للتفعيل اضغط هنا
+        hook_row = BoxLayout(
+            orientation="horizontal",
+            size_hint=(0.88, None),
+            height=dp(46),
+            pos_hint={"center_x": 0.5, "top": 0.78},
+            spacing=dp(10),
+        )
+        self.hook_btn = PillButton(
+            text=UI_TEXT["toggle_off"],
+            fill_rgba=(0.82, 0.16, 0.18, 1),
+            text_rgba=(1, 1, 1, 1),
+            size_hint_x=0.45,
+            font_size=dp(13),
+            bold=True,
+        )
+        self.hook_btn.bind(on_release=self.toggle_hook)
+        self.hook_hint_lbl = Label(
+            text=UI_TEXT["activate_hint"],
+            font_size=dp(13),
+            bold=True,
+            color=(1, 0.92, 0.65, 1),
+            halign="left",
+            valign="middle",
+        )
+        self.hook_hint_lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+        hook_row.add_widget(self.hook_btn)
+        hook_row.add_widget(self.hook_hint_lbl)
+        root.add_widget(hook_row)
+
+        # عبارة ترحيب فوق المستطيل الأبيض الشفاف
+        self.panel_welcome_lbl = Label(
+            text=UI_TEXT["panel_welcome"],
+            size_hint=(0.88, None),
+            height=dp(36),
+            pos_hint={"center_x": 0.5, "center_y": 0.64},
+            font_size=dp(21),
+            bold=True,
+            color=(1, 0.86, 0.35, 1),
+        )
+        root.add_widget(self.panel_welcome_lbl)
+
+        # مستطيل أبيض شفاف بزوايا ذهبية صغيرة
+        panel = GoldCornerPanel(
+            size_hint=(0.88, None),
+            height=dp(330),
+            pos_hint={"center_x": 0.5, "center_y": 0.40},
+        )
+        inner = BoxLayout(
+            orientation="vertical",
+            padding=dp(18),
+            spacing=dp(16),
+            size_hint=(1, 1),
+        )
+
+        game_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(84), spacing=dp(14))
         icon_path = "assets/pubg_global.png" if Path("assets/pubg_global.png").exists() else "assets/app_icon.png"
-        game_row.add_widget(Image(source=icon_path, size_hint_x=None, width=dp(72)))
-        self.game_lbl = Label(text="", font_size=dp(17), bold=True, **kw)
-        game_row.add_widget(self.game_lbl)
-        card.add_widget(game_row)
+        game_row.add_widget(Image(source=icon_path, size_hint_x=None, width=dp(84), allow_stretch=True))
 
-        self.hook_toggle = ToggleButton(text="", size_hint_y=None, height=dp(48), **kw)
-        self.hook_toggle.bind(on_release=self.toggle_hook)
-        card.add_widget(self.hook_toggle)
+        names = BoxLayout(orientation="vertical", spacing=dp(4))
+        names.add_widget(Label(text=UI_TEXT["game_title"], font_size=dp(20), bold=True, color=(0.06, 0.08, 0.14, 1), halign="left", valign="middle"))
+        names.add_widget(Label(text=UI_TEXT["game_sub"], font_size=dp(14), bold=True, color=(0.35, 0.25, 0.04, 1), halign="left", valign="middle"))
+        for lbl in names.children:
+            lbl.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+        game_row.add_widget(names)
+        inner.add_widget(game_row)
 
-        self.play_btn = Button(text="", size_hint_y=None, height=dp(52), **kw)
-        self.play_btn.bind(on_release=lambda *_: launch_pubg_mobile(App.get_running_app()))
-        card.add_widget(self.play_btn)
+        inner.add_widget(Widget(size_hint_y=None, height=dp(6)))
 
-        self.files_btn = Button(text="", size_hint_y=None, height=dp(48), **kw)
+        self.launch_btn = PillButton(
+            text=UI_TEXT["launch_btn"],
+            fill_rgba=(0.12, 0.55, 0.26, 1),
+            text_rgba=(1, 1, 1, 1),
+            size_hint_y=None,
+            height=dp(56),
+            font_size=dp(16),
+            bold=True,
+        )
+        self.launch_btn.bind(on_release=lambda *_: launch_pubg_mobile())
+        inner.add_widget(self.launch_btn)
+
+        self.files_btn = PillButton(
+            text=UI_TEXT["files_btn"],
+            fill_rgba=(0.95, 0.76, 0.25, 1),
+            text_rgba=(0.06, 0.08, 0.14, 1),
+            size_hint_y=None,
+            height=dp(54),
+            font_size=dp(15),
+            bold=True,
+        )
         self.files_btn.bind(on_release=self.open_files)
-        card.add_widget(self.files_btn)
+        inner.add_widget(self.files_btn)
 
-        self.lang_btn = Button(text="", size_hint_y=None, height=dp(44), **kw)
-        self.lang_btn.bind(on_release=self.switch_lang)
-        card.add_widget(self.lang_btn)
+        panel.add_widget(inner)
+        root.add_widget(panel)
 
-        root.add_widget(card)
         self.add_widget(root)
+        Clock.schedule_interval(self.sync_state, 1)
 
     def on_enter(self):
-        self.refresh_ui()
+        self.sync_state()
 
     def toggle_hook(self, *_):
         app = App.get_running_app()
-        app.state["hook_enabled"] = self.hook_toggle.state == "down"
+        enabled = not bool(app.state.get("hook_enabled", False))
+        app.state["hook_enabled"] = enabled
         app.save_state()
-        s = STRINGS.get(app.state.get("lang", "ar"), STRINGS["ar"])
-        _toast(s["activation_hook_on"] if app.state["hook_enabled"] else s["activation_hook_off"])
-        self.refresh_ui()
+        _toast(UI_TEXT["hook_on_toast"] if enabled else UI_TEXT["hook_off_toast"])
+        self.sync_state()
 
     def open_files(self, *_):
-        app = App.get_running_app()
-        s = STRINGS.get(app.state.get("lang", "ar"), STRINGS["ar"])
-        _toast(s["files_opened"])
+        _toast(UI_TEXT["files_msg"])
         if platform == "android":
             _open_url_android(GAME_FILES_URL)
 
-    def switch_lang(self, *_):
+    def open_settings(self, *_):
         app = App.get_running_app()
-        app.state["lang"] = "en" if app.state.get("lang", "ar") == "ar" else "ar"
-        app.save_state()
-        self.refresh_ui()
+        modal = ModalView(size_hint=(0.8, None), height=dp(230), background_color=(0, 0, 0, 0.55))
+        box = BoxLayout(orientation="vertical", padding=dp(18), spacing=dp(12))
+        with box.canvas.before:
+            Color(0.08, 0.11, 0.18, 0.98)
+            rect = RoundedRectangle(pos=box.pos, size=box.size, radius=[dp(14)])
+        box.bind(pos=lambda i, v: setattr(rect, "pos", i.pos), size=lambda i, v: setattr(rect, "size", i.size))
 
-    def refresh_ui(self):
+        font_kw = {"font_name": self.arabic_font} if self.arabic_font else {}
+        box.add_widget(Label(text=UI_TEXT["settings_title"], font_size=dp(17), bold=True, color=(1, 0.86, 0.35, 1)))
+
+        btn_en = PillButton(text=UI_TEXT["lang_en"], size_hint_y=None, height=dp(46), font_size=dp(15), bold=True)
+        btn_ar = PillButton(
+            text=shape_arabic(UI_TEXT["lang_ar"]),
+            size_hint_y=None,
+            height=dp(46),
+            font_size=dp(16),
+            bold=True,
+            **font_kw,
+        )
+
+        def _set_lang(code):
+            app.state["lang"] = code
+            app.save_state()
+            modal.dismiss()
+            _toast(f"Language: {code.upper()}")
+
+        btn_en.bind(on_release=lambda *_: _set_lang("en"))
+        btn_ar.bind(on_release=lambda *_: _set_lang("ar"))
+        box.add_widget(btn_en)
+        box.add_widget(btn_ar)
+        modal.add_widget(box)
+        modal.open()
+
+    def sync_state(self, *_):
         app = App.get_running_app()
         if not app:
             return
-        lang = app.state.get("lang", "ar")
-        s = STRINGS.get(lang, STRINGS["ar"])
-        self.title_lbl.text = s["main_title"]
-        self.game_lbl.text = s["game_name"]
-        self.play_btn.text = s["play_now"]
-        self.files_btn.text = s["game_files"]
-        self.lang_btn.text = s["lang_btn"]
+        rem = int(float(app.state.get("lock_until", 0)) - time.time())
+        if rem > 0:
+            mm, ss = divmod(rem, 60)
+            self.timer_box.label.text = UI_TEXT["timer_lock"].format(mm=mm, ss=ss)
+        else:
+            self.timer_box.label.text = UI_TEXT["timer_ready"]
+
         hook_on = bool(app.state.get("hook_enabled", False))
-        self.hook_toggle.state = "down" if hook_on else "normal"
-        self.hook_toggle.text = s["activation_hook_on"] if hook_on else s["activation_hook_off"]
+        if hook_on:
+            self.hook_btn.set_fill((0.12, 0.65, 0.28, 1))
+            self.hook_btn.text = UI_TEXT["toggle_on"]
+        else:
+            self.hook_btn.set_fill((0.82, 0.16, 0.18, 1))
+            self.hook_btn.text = UI_TEXT["toggle_off"]
 
 
 class GiloVipApp(App):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.state = {"lang": "ar", "failed_attempts": 0, "lock_until": 0, "hook_enabled": False}
+        self.state = {"lang": "en", "failed_attempts": 0, "lock_until": 0, "hook_enabled": False}
 
     def _state_file(self) -> Path:
         base = Path(self.user_data_dir)
@@ -454,11 +633,11 @@ class GiloVipApp(App):
             Window.clearcolor = (0.02, 0.03, 0.07, 1)
         except Exception:
             pass
-        font_name = resolve_arabic_font()
+        arabic_font = resolve_arabic_font()
         sm = ScreenManager(transition=FadeTransition(duration=0.25))
-        sm.add_widget(SplashWelcomeScreen(font_name=font_name, name="splash"))
-        sm.add_widget(LoginScreen(font_name=font_name, name="login"))
-        sm.add_widget(MainVipScreen(font_name=font_name, name="main"))
+        sm.add_widget(SplashWelcomeScreen(name="splash"))
+        sm.add_widget(LoginScreen(name="login"))
+        sm.add_widget(MainVipScreen(arabic_font=arabic_font, name="main"))
         sm.current = "splash"
         return sm
 
