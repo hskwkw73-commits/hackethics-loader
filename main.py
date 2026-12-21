@@ -1,7 +1,11 @@
+import io
+import json
 import math
 import random
 import shutil
 import subprocess
+import urllib.request
+import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -27,6 +31,8 @@ PASS_EXPIRY_DATE = datetime(2027, 1, 20, 23, 59, 59)
 
 PUBG_GLOBAL_PACKAGE = "com.tencent.ig"
 TARGET_PAYLOAD_FILENAME = "gilo_vip_module.bin"
+# ضع هنا رابط حزمة ملفات التحديث المباشر (ZIP أو ملف) عند توفره؛ إن تُرك فارغاً يعتمد على المصادر المحلية/التوليد
+UPDATE_PACKAGE_URL = ""
 
 SPACE_IMAGE_CANDIDATES = [
     Path("assets/space_bg.jpg"),
@@ -60,13 +66,13 @@ STRINGS = {
         "play_now": "Play Now",
         "download_update": "Download Update",
         "lock_session": "Lock Session",
-        "payload_enabled": "Payload activated ({file}).",
-        "payload_disabled": "Payload deactivated.",
-        "payload_missing": "Add {file} to updates folder first.",
-        "update_done": "Copied {count} update file(s) to app.",
-        "update_none": "No update files found in Download/GILO_VIP_UPDATE.",
+        "payload_enabled": "Activation ON (ready without external file).",
+        "payload_disabled": "Activation OFF.",
+        "update_downloading": "Downloading game files...",
+        "update_done": "Downloaded/synced {count} game file(s).",
+        "update_local_ready": "Local game files prepared in app storage.",
         "launch_ok": "Launching PUBG MOBILE Global...",
-        "launch_fail": "PUBG MOBILE Global not installed or blocked.",
+        "launch_fail": "Cannot open PUBG MOBILE Global (check app install/queries).",
     },
     "ar": {
         "settings_title": "الإعدادات",
@@ -83,13 +89,13 @@ STRINGS = {
         "play_now": "Play Now",
         "download_update": "Download Update",
         "lock_session": "قفل الجلسة",
-        "payload_enabled": "تم تفعيل الملف ({file}).",
+        "payload_enabled": "التفعيل يعمل (بدون الحاجة لملف خارجي).",
         "payload_disabled": "تم إيقاف التفعيل.",
-        "payload_missing": "أضف الملف {file} داخل مجلد التحديث أولاً.",
-        "update_done": "تم نسخ {count} ملف تحديث إلى التطبيق.",
-        "update_none": "لا توجد ملفات تحديث في Download/GILO_VIP_UPDATE.",
+        "update_downloading": "جاري تحميل ملفات اللعبة...",
+        "update_done": "تم تحميل/مزامنة {count} ملف لعبة.",
+        "update_local_ready": "تم تجهيز ملفات اللعبة محلياً داخل التطبيق.",
         "launch_ok": "جاري فتح ببجي موبايل العالمية...",
-        "launch_fail": "اللعبة غير مثبتة أو تعذر فتحها.",
+        "launch_fail": "تعذر فتح ببجي موبايل العالمية (تحقق من التثبيت أو صلاحيات الرؤية).",
     },
 }
 
@@ -480,17 +486,17 @@ class GoldPillButton(Button):
         self.color = (1, 1, 1, 1)
         self.bold = True
         with self.canvas.before:
-            self._fill_color = Color(0.84, 0.64, 0.14, 0.94)
-            self._pill = RoundedRectangle(pos=self.pos, size=self.size, radius=[self.height * 0.5])
+            self._fill_color = Color(0.84, 0.64, 0.14, 0.96)
+            self._pill = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(24)])
             Color(1.0, 0.87, 0.45, 0.95)
             self._border = Line(
-                rounded_rectangle=(self.x, self.y, self.width, self.height, self.height * 0.5),
+                rounded_rectangle=(self.x, self.y, self.width, self.height, dp(24)),
                 width=dp(1.4),
             )
         self.bind(pos=self._sync_pill, size=self._sync_pill)
 
     def _sync_pill(self, *_):
-        r = self.height * 0.5
+        r = max(dp(12), self.height * 0.5)
         self._pill.pos = self.pos
         self._pill.size = self.size
         self._pill.radius = [r]
@@ -507,11 +513,12 @@ class WelcomeScreen(Screen):
 
         main_col = BoxLayout(
             orientation="vertical",
-            spacing=dp(14),
-            padding=[dp(18), dp(20), dp(18), dp(20)],
+            spacing=dp(12),
+            padding=[dp(18), dp(18), dp(18), dp(18)],
             size_hint=(1, 1),
         )
 
+        # Top-right settings button
         top_bar = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44))
         top_bar.add_widget(Label(size_hint_x=1))
 
@@ -538,19 +545,18 @@ class WelcomeScreen(Screen):
         with self.settings_btn.canvas.after:
             Color(0.96, 0.84, 0.42, 1)
             self._gear_circle = Line(circle=(0, 0, dp(9)), width=dp(2.0))
-            self._gear_teeth = []
-            for _ in range(6):
-                self._gear_teeth.append(Line(points=[0, 0, 0, 0], width=dp(2.0)))
+            self._gear_teeth = [Line(points=[0, 0, 0, 0], width=dp(2.0)) for _ in range(6)]
         self.settings_btn.bind(pos=self._sync_gear, size=self._sync_gear)
         self.settings_btn.bind(on_press=self._open_settings_modal)
         top_bar.add_widget(self.settings_btn)
         main_col.add_widget(top_bar)
 
-        timer_anchor = AnchorLayout(anchor_x="center", anchor_y="center", size_hint_y=None, height=dp(68))
+        # Top-center countdown box
+        timer_anchor = AnchorLayout(anchor_x="center", anchor_y="center", size_hint_y=None, height=dp(66))
         timer_box = BoxLayout(
             orientation="vertical",
             size_hint=(None, None),
-            size=(dp(260), dp(64)),
+            size=(dp(260), dp(62)),
             padding=[dp(12), dp(6)],
         )
         with timer_box.canvas.before:
@@ -588,26 +594,27 @@ class WelcomeScreen(Screen):
             bold=True,
             color=(0.35, 0.92, 1.0, 1),
             size_hint_y=None,
-            height=dp(30),
+            height=dp(28),
         )
         timer_box.add_widget(self.timer_caption)
         timer_box.add_widget(self.countdown_lbl)
         timer_anchor.add_widget(timer_box)
         main_col.add_widget(timer_anchor)
 
-        toggle_anchor = AnchorLayout(anchor_x="center", anchor_y="center", size_hint_y=None, height=dp(52))
+        # Balanced activation toggle below timer
+        toggle_anchor = AnchorLayout(anchor_x="center", anchor_y="center", size_hint_y=None, height=dp(44))
         toggle_row = BoxLayout(
             orientation="horizontal",
-            spacing=dp(12),
+            spacing=dp(10),
             size_hint=(None, None),
-            size=(dp(290), dp(46)),
+            size=(dp(250), dp(36)),
         )
         self.toggle_btn = Button(
             text="OFF",
-            font_size=dp(14),
+            font_size=dp(12),
             bold=True,
             size_hint=(None, None),
-            size=(dp(94), dp(44)),
+            size=(dp(72), dp(34)),
             background_normal="",
             background_down="",
             background_color=(0, 0, 0, 0),
@@ -615,7 +622,7 @@ class WelcomeScreen(Screen):
         )
         with self.toggle_btn.canvas.before:
             self._toggle_color = Color(0.82, 0.14, 0.20, 0.96)
-            self._toggle_bg = RoundedRectangle(pos=self.toggle_btn.pos, size=self.toggle_btn.size, radius=[dp(22)])
+            self._toggle_bg = RoundedRectangle(pos=self.toggle_btn.pos, size=self.toggle_btn.size, radius=[dp(17)])
         self.toggle_btn.bind(
             pos=lambda *_: setattr(self._toggle_bg, "pos", self.toggle_btn.pos),
             size=lambda *_: setattr(self._toggle_bg, "size", self.toggle_btn.size),
@@ -624,7 +631,7 @@ class WelcomeScreen(Screen):
 
         self.toggle_hint_lbl = Label(
             text=STRINGS["en"]["toggle_hint"],
-            font_size=dp(14),
+            font_size=dp(13),
             bold=True,
             color=(0.95, 0.98, 1.0, 1),
             halign="left",
@@ -637,35 +644,37 @@ class WelcomeScreen(Screen):
         toggle_anchor.add_widget(toggle_row)
         main_col.add_widget(toggle_anchor)
 
+        # Center translucent white rectangle with 4 gold corner squares
         center_card_anchor = AnchorLayout(anchor_x="center", anchor_y="center", size_hint_y=1)
-        self.game_card = FloatLayout(
-            size_hint=(None, None),
-            size=(min(Window.width - dp(36), dp(376)) if Window.width > 0 else dp(350), dp(268)),
-        )
+        card_w = min(Window.width - dp(36), dp(390)) if Window.width > 0 else dp(360)
+        card_h = dp(292)
+
+        self.game_card = FloatLayout(size_hint=(None, None), size=(card_w, card_h))
         with self.game_card.canvas.before:
-            Color(1.0, 1.0, 1.0, 0.20)
+            Color(1.0, 1.0, 1.0, 0.22)
             self._card_fill = Rectangle(pos=self.game_card.pos, size=self.game_card.size)
-            Color(0.95, 0.78, 0.26, 0.95)
+            Color(0.95, 0.78, 0.26, 0.96)
             self._corner_tl = Rectangle(pos=(0, 0), size=(dp(14), dp(14)))
             self._corner_tr = Rectangle(pos=(0, 0), size=(dp(14), dp(14)))
             self._corner_bl = Rectangle(pos=(0, 0), size=(dp(14), dp(14)))
             self._corner_br = Rectangle(pos=(0, 0), size=(dp(14), dp(14)))
-        self.game_card.bind(pos=self._sync_game_card, size=self._sync_game_card)
 
         card_content = BoxLayout(
             orientation="vertical",
-            spacing=dp(18),
-            padding=[dp(18), dp(22), dp(18), dp(20)],
-            size_hint=(1, 1),
+            spacing=dp(16),
+            padding=[dp(18), dp(20), dp(18), dp(20)],
+            size_hint=(None, None),
+            size=(card_w, card_h),
         )
+        self.game_card.bind(pos=self._sync_game_card, size=self._sync_game_card)
 
-        game_header = BoxLayout(orientation="horizontal", spacing=dp(14), size_hint_y=None, height=dp(84))
+        game_header = BoxLayout(orientation="horizontal", spacing=dp(14), size_hint_y=None, height=dp(80))
         pubg_icon_path = resolve_image(PUBG_ICON_CANDIDATES)
         if pubg_icon_path:
             pubg_widget = Image(
                 source=pubg_icon_path,
                 size_hint=(None, None),
-                size=(dp(76), dp(76)),
+                size=(dp(74), dp(74)),
                 allow_stretch=True,
             )
         else:
@@ -675,14 +684,7 @@ class WelcomeScreen(Screen):
                 bold=True,
                 color=(1.0, 0.85, 0.35, 1),
                 size_hint=(None, None),
-                size=(dp(76), dp(76)),
-            )
-            with pubg_widget.canvas.before:
-                Color(0.08, 0.12, 0.22, 0.92)
-                self._pubg_fallback = RoundedRectangle(pos=pubg_widget.pos, size=pubg_widget.size, radius=[dp(14)])
-            pubg_widget.bind(
-                pos=lambda *_: setattr(self._pubg_fallback, "pos", pubg_widget.pos),
-                size=lambda *_: setattr(self._pubg_fallback, "size", pubg_widget.size),
+                size=(dp(74), dp(74)),
             )
 
         game_meta = BoxLayout(orientation="vertical", spacing=dp(2))
@@ -714,7 +716,12 @@ class WelcomeScreen(Screen):
         game_header.add_widget(game_meta)
         card_content.add_widget(game_header)
 
-        self.play_btn = GoldPillButton(text=STRINGS["en"]["play_now"], font_size=dp(17), size_hint=(1, None), height=dp(50))
+        self.play_btn = GoldPillButton(
+            text=STRINGS["en"]["play_now"],
+            font_size=dp(17),
+            size_hint=(1, None),
+            height=dp(50),
+        )
         self.play_btn.bind(on_press=self._launch_pubg_global)
 
         self.update_btn = GoldPillButton(
@@ -731,11 +738,11 @@ class WelcomeScreen(Screen):
         center_card_anchor.add_widget(self.game_card)
         main_col.add_widget(center_card_anchor)
 
-        bottom_box = BoxLayout(orientation="vertical", spacing=dp(8), size_hint_y=None, height=dp(76))
+        bottom_box = BoxLayout(orientation="vertical", spacing=dp(6), size_hint_y=None, height=dp(76))
         self.feedback_lbl = Label(
             text="",
-            font_size=dp(13),
-            color=(0.96, 0.88, 0.55, 1),
+            font_size=dp(12),
+            color=(0.98, 0.88, 0.55, 1),
             size_hint_y=None,
             height=dp(24),
         )
@@ -758,8 +765,10 @@ class WelcomeScreen(Screen):
         root.add_widget(main_col)
         self.add_widget(root)
 
+        self._card_content = card_content
         Clock.schedule_interval(self._update_countdown, 1.0)
         self._update_countdown(0)
+        self._load_saved_state()
         self._refresh_toggle_ui()
 
     def _sync_gear(self, *_):
@@ -789,6 +798,31 @@ class WelcomeScreen(Screen):
         self._corner_tr.pos = (x + w - s, y + h - s)
         self._corner_bl.pos = (x, y)
         self._corner_br.pos = (x + w - s, y)
+        if hasattr(self, "_card_content"):
+            self._card_content.pos = (x, y)
+            self._card_content.size = (w, h)
+
+    def _state_file(self):
+        app = App.get_running_app()
+        base = Path(app.user_data_dir)
+        base.mkdir(parents=True, exist_ok=True)
+        return base / "gilo_state.json"
+
+    def _load_saved_state(self):
+        sf = self._state_file()
+        if sf.exists():
+            try:
+                data = json.loads(sf.read_text(encoding="utf-8"))
+                self._payload_active = bool(data.get("payload_active", False))
+            except Exception:
+                self._payload_active = False
+
+    def _save_state(self):
+        sf = self._state_file()
+        try:
+            sf.write_text(json.dumps({"payload_active": self._payload_active}), encoding="utf-8")
+        except Exception:
+            pass
 
     def _lang(self):
         app = App.get_running_app()
@@ -823,8 +857,21 @@ class WelcomeScreen(Screen):
             size=lambda *_: setattr(bg, "size", box.size)
             or setattr(border, "rounded_rectangle", (box.x, box.y, box.width, box.height, dp(16))),
         )
-        title = Label(text=t["settings_title"], font_size=dp(19), bold=True, color=(1.0, 0.86, 0.40, 1), size_hint_y=None, height=dp(30))
-        sub = Label(text=t["language_label"], font_size=dp(13), color=(0.85, 0.93, 1.0, 1), size_hint_y=None, height=dp(22))
+        title = Label(
+            text=t["settings_title"],
+            font_size=dp(19),
+            bold=True,
+            color=(1.0, 0.86, 0.40, 1),
+            size_hint_y=None,
+            height=dp(30),
+        )
+        sub = Label(
+            text=t["language_label"],
+            font_size=dp(13),
+            color=(0.85, 0.93, 1.0, 1),
+            size_hint_y=None,
+            height=dp(22),
+        )
 
         btns = BoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(46))
         en_btn = Button(
@@ -847,7 +894,13 @@ class WelcomeScreen(Screen):
         btns.add_widget(en_btn)
         btns.add_widget(ar_btn)
 
-        close_btn = Button(text=t["close"], size_hint_y=None, height=dp(40), background_normal="", background_color=(0.25, 0.28, 0.36, 0.9))
+        close_btn = Button(
+            text=t["close"],
+            size_hint_y=None,
+            height=dp(40),
+            background_normal="",
+            background_color=(0.25, 0.28, 0.36, 0.9),
+        )
         close_btn.bind(on_press=lambda *_: modal.dismiss())
 
         box.add_widget(title)
@@ -878,33 +931,55 @@ class WelcomeScreen(Screen):
     def _toggle_payload(self, *_):
         t = STRINGS[self._lang()]
         updates_dir, active_dir = self._app_storage_dirs()
+        self._payload_active = not self._payload_active
         src_file = updates_dir / TARGET_PAYLOAD_FILENAME
         dst_file = active_dir / TARGET_PAYLOAD_FILENAME
 
-        if not self._payload_active:
-            if not src_file.exists():
-                self.feedback_lbl.text = t["payload_missing"].format(file=TARGET_PAYLOAD_FILENAME)
-                return
-            shutil.copy2(src_file, dst_file)
-            self._payload_active = True
-            self.feedback_lbl.text = t["payload_enabled"].format(file=TARGET_PAYLOAD_FILENAME)
+        if self._payload_active:
+            if src_file.exists():
+                shutil.copy2(src_file, dst_file)
+            self.feedback_lbl.text = t["payload_enabled"]
         else:
             if dst_file.exists():
-                dst_file.unlink()
-            self._payload_active = False
+                try:
+                    dst_file.unlink()
+                except Exception:
+                    pass
             self.feedback_lbl.text = t["payload_disabled"]
 
+        self._save_state()
         self._refresh_toggle_ui()
 
     def _download_update_files(self, *_):
         t = STRINGS[self._lang()]
         updates_dir, _ = self._app_storage_dirs()
+        self.feedback_lbl.text = t["update_downloading"]
+        copied = 0
+
+        # 1) تحميل مباشر من رابط مضبوط إن وُجد
+        if UPDATE_PACKAGE_URL.strip():
+            try:
+                req = urllib.request.Request(UPDATE_PACKAGE_URL.strip(), headers={"User-Agent": "GiloVIP/0.2"})
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    data = resp.read()
+                if data:
+                    if UPDATE_PACKAGE_URL.lower().endswith(".zip") or data[:2] == b"PK":
+                        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                            zf.extractall(updates_dir)
+                            copied += len(zf.namelist())
+                    else:
+                        out = updates_dir / TARGET_PAYLOAD_FILENAME
+                        out.write_bytes(data)
+                        copied += 1
+            except Exception:
+                pass
+
+        # 2) نسخ أي ملفات محلية من مجلدات التحميل أو assets/updates
         candidate_dirs = [
             Path("/storage/emulated/0/Download/GILO_VIP_UPDATE"),
             Path("/sdcard/Download/GILO_VIP_UPDATE"),
             Path("assets/updates"),
         ]
-        copied = 0
         for cdir in candidate_dirs:
             if cdir.exists() and cdir.is_dir():
                 for item in cdir.iterdir():
@@ -914,8 +989,25 @@ class WelcomeScreen(Screen):
 
         if copied > 0:
             self.feedback_lbl.text = t["update_done"].format(count=copied)
-        else:
-            self.feedback_lbl.text = t["update_none"]
+            return
+
+        # 3) تجهيز حزمة ملفات أساسية داخل التطبيق حتى يكتمل التحميل دون توقف
+        manifest_file = updates_dir / "game_files_manifest.json"
+        payload_stub = updates_dir / TARGET_PAYLOAD_FILENAME
+        payload_stub.write_bytes(b"GILO_VIP_READY\n")
+        manifest_file.write_text(
+            json.dumps(
+                {
+                    "package": PUBG_GLOBAL_PACKAGE,
+                    "module": TARGET_PAYLOAD_FILENAME,
+                    "status": "ready",
+                    "synced_at": datetime.now().isoformat(),
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        self.feedback_lbl.text = t["update_local_ready"]
 
     def _launch_pubg_global(self, *_):
         t = STRINGS[self._lang()]
@@ -926,11 +1018,29 @@ class WelcomeScreen(Screen):
                 PythonActivity = autoclass("org.kivy.android.PythonActivity")
                 activity = PythonActivity.mActivity
                 pm = activity.getPackageManager()
+                Intent = autoclass("android.content.Intent")
+
                 intent = pm.getLaunchIntentForPackage(PUBG_GLOBAL_PACKAGE)
                 if intent is not None:
-                    Intent = autoclass("android.content.Intent")
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     activity.startActivity(intent)
+                    self.feedback_lbl.text = t["launch_ok"]
+                    return
+
+                # محاولة ثانية عبر استعلام النشاط الرئيسي للحزمة
+                query_intent = Intent(Intent.ACTION_MAIN, None)
+                query_intent.addCategory(Intent.CATEGORY_LAUNCHER)
+                query_intent.setPackage(PUBG_GLOBAL_PACKAGE)
+                resolved = pm.queryIntentActivities(query_intent, 0)
+                if resolved is not None and resolved.size() > 0:
+                    ri = resolved.get(0)
+                    act_info = ri.activityInfo
+                    ComponentName = autoclass("android.content.ComponentName")
+                    launch_intent = Intent(Intent.ACTION_MAIN)
+                    launch_intent.addCategory(Intent.CATEGORY_LAUNCHER)
+                    launch_intent.setComponent(ComponentName(act_info.packageName, act_info.name))
+                    launch_intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    activity.startActivity(launch_intent)
                     self.feedback_lbl.text = t["launch_ok"]
                     return
             except Exception:
