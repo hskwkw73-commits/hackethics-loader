@@ -92,6 +92,7 @@ STRINGS = {
 
 def resolve_arabic_font() -> str | None:
     candidates = [
+        "assets/fonts/AL-Mohanad.ttf",
         "assets/fonts/Cairo-Regular.ttf",
         "assets/fonts/Cairo-Bold.ttf",
         "assets/fonts/NotoNaskhArabic-Regular.ttf",
