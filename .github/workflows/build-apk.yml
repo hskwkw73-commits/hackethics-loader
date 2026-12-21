@@ -64,15 +64,25 @@ jobs:
           text = re.sub(r"(?m)^android\.sdk\s*=.*\n?", "", text)
 
           settings = {
-              "title": "HackethicsLoader",
-              "package.name": "hackethicsloader",
-              "package.domain": "org.hackethics138",
+              "title": "GILO VIP",
+              "package.name": "gilovip",
+              "package.domain": "org.gilovip138",
+              "source.include_exts": "py,png,jpg,kv,atlas",
+              "icon.filename": "%(source.dir)s/assets/app_icon.png",
+              "presplash.filename": "%(source.dir)s/assets/space_bg.jpg",
+              "presplash.color": "#040a16",
+              "android.queries_packages": "com.tencent.ig",
+              "version": "0.2",
               "requirements": "python3,kivy",
+              "orientation": "portrait",
+              "fullscreen": "0",
+              "android.permissions": "INTERNET",
               "android.api": "34",
               "android.minapi": "21",
               "android.ndk": "28c",
               "android.buildtools_version": "34.0.0",
               "android.accept_sdk_license": "True",
+              "android.archs": "arm64-v8a",
               "p4a.branch": "master",
           }
 
@@ -85,6 +95,20 @@ jobs:
                   text = re.sub(r"(?m)^\[app\]\s*$", f"[app]\n{line}", text, count=1)
 
           p.write_text(text, encoding="utf-8")
+          EOF
+
+      - name: Ensure PUBG Global package query in manifest template
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+
+          for p in Path(".").rglob("AndroidManifest*.tmpl.xml"):
+              txt = p.read_text(encoding="utf-8", errors="ignore")
+              tag = '<package android:name="com.tencent.ig" />'
+              if "com.tencent.ig" not in txt and "</manifest>" in txt:
+                  queries = f"\n    <queries>\n        {tag}\n    </queries>\n</manifest>"
+                  txt = txt.replace("</manifest>", queries, 1)
+                  p.write_text(txt, encoding="utf-8")
           EOF
 
       - name: Build debug APK
@@ -104,5 +128,5 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: hackethics-loader-apk
+          name: gilo-vip-apk
           path: bin/*.apk
