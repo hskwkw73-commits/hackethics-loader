@@ -1,4 +1,4 @@
-name: Build Android APK
+herename: Build Android APK
 
 on:
   workflow_dispatch:
@@ -8,7 +8,6 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       JAVA_HOME: /usr/lib/jvm/temurin-17-jdk-amd64
-      ANDROID_NDK_HOME: /home/runner/.buildozer/android/platform/android-ndk-r25b
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,42 +23,19 @@ jobs:
           sudo apt-get install -y git zip unzip openjdk-17-jdk autoconf libtool pkg-config zlib1g-dev libncurses-dev cmake libffi-dev libssl-dev clang lld
           pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer
 
-      - name: Prepare buildozer.spec
+      - name: Pre-install Android SDK packages
         run: |
-          if [ ! -f buildozer.spec ]; then
-            buildozer init
+          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$SDK_DIR"
+          buildozer android debug --version || true
+          if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          elif [ -x "$SDK_DIR/tools/bin/sdkmanager" ]; then
+            yes | "$SDK_DIR/tools/bin/sdkmanager" --sdk_root="$SDK_DIR" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
           fi
-          python3 - <<'EOF'
-          from pathlib import Path
-          import re
-
-          p = Path("buildozer.spec")
-          text = p.read_text(encoding="utf-8")
-
-          settings = {
-              "title": "HackethicsLoader",
-              "package.name": "hackethicsloader",
-              "package.domain": "org.hackethics138",
-              "requirements": "python3,kivy",
-              "android.api": "34",
-              "android.minapi": "21",
-              "android.ndk": "25b",
-              "android.accept_sdk_license": "True",
-          }
-
-          for key, val in settings.items():
-              pat = rf"(?m)^#?\s*\(?{re.escape(key)}\s*=.*$"
-              line = f"{key} = {val}"
-              if re.search(pat, text):
-                  text = re.sub(pat, line, text, count=1)
-              else:
-                  text = re.sub(r"(?m)^\[app\]\s*$", f"[app]\n{line}", text, count=1)
-
-          p.write_text(text, encoding="utf-8")
-          EOF
 
       - name: Build debug APK
-        run: buildozer -v android debug
+        run: buildozer android debug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
