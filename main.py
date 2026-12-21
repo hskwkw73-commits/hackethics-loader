@@ -518,7 +518,6 @@ class WelcomeScreen(Screen):
             size_hint=(1, 1),
         )
 
-        # Top-right settings button
         top_bar = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44))
         top_bar.add_widget(Label(size_hint_x=1))
 
@@ -551,7 +550,6 @@ class WelcomeScreen(Screen):
         top_bar.add_widget(self.settings_btn)
         main_col.add_widget(top_bar)
 
-        # Top-center countdown box
         timer_anchor = AnchorLayout(anchor_x="center", anchor_y="center", size_hint_y=None, height=dp(66))
         timer_box = BoxLayout(
             orientation="vertical",
@@ -601,7 +599,6 @@ class WelcomeScreen(Screen):
         timer_anchor.add_widget(timer_box)
         main_col.add_widget(timer_anchor)
 
-        # Balanced activation toggle below timer
         toggle_anchor = AnchorLayout(anchor_x="center", anchor_y="center", size_hint_y=None, height=dp(44))
         toggle_row = BoxLayout(
             orientation="horizontal",
@@ -644,7 +641,6 @@ class WelcomeScreen(Screen):
         toggle_anchor.add_widget(toggle_row)
         main_col.add_widget(toggle_anchor)
 
-        # Center translucent white rectangle with 4 gold corner squares
         center_card_anchor = AnchorLayout(anchor_x="center", anchor_y="center", size_hint_y=1)
         card_w = min(Window.width - dp(36), dp(390)) if Window.width > 0 else dp(360)
         card_h = dp(292)
@@ -956,7 +952,6 @@ class WelcomeScreen(Screen):
         self.feedback_lbl.text = t["update_downloading"]
         copied = 0
 
-        # 1) تحميل مباشر من رابط مضبوط إن وُجد
         if UPDATE_PACKAGE_URL.strip():
             try:
                 req = urllib.request.Request(UPDATE_PACKAGE_URL.strip(), headers={"User-Agent": "GiloVIP/0.2"})
@@ -968,13 +963,12 @@ class WelcomeScreen(Screen):
                             zf.extractall(updates_dir)
                             copied += len(zf.namelist())
                     else:
-                        out = updates_dir / TARGET_PAYLOAD_FILENAME
-                        out.write_bytes(data)
+                        (updates_dir / TARGET_PAYLOAD_FILENAME).write_bytes(data)
                         copied += 1
-            except Exception:
-                pass
+            except Exception as exc:
+                self.feedback_lbl.text = f"Download error: {exc}"
+                return
 
-        # 2) نسخ أي ملفات محلية من مجلدات التحميل أو assets/updates
         candidate_dirs = [
             Path("/storage/emulated/0/Download/GILO_VIP_UPDATE"),
             Path("/sdcard/Download/GILO_VIP_UPDATE"),
@@ -988,13 +982,11 @@ class WelcomeScreen(Screen):
                         copied += 1
 
         if copied > 0:
-            self.feedback_lbl.text = t["update_done"].format(count=copied)
+            self.feedback_lbl.text = f"{t['update_done'].format(count=copied)} ({updates_dir})"
             return
 
-        # 3) تجهيز حزمة ملفات أساسية داخل التطبيق حتى يكتمل التحميل دون توقف
         manifest_file = updates_dir / "game_files_manifest.json"
-        payload_stub = updates_dir / TARGET_PAYLOAD_FILENAME
-        payload_stub.write_bytes(b"GILO_VIP_READY\n")
+        (updates_dir / TARGET_PAYLOAD_FILENAME).write_bytes(b"GILO_VIP_READY\n")
         manifest_file.write_text(
             json.dumps(
                 {
@@ -1007,10 +999,11 @@ class WelcomeScreen(Screen):
             ),
             encoding="utf-8",
         )
-        self.feedback_lbl.text = t["update_local_ready"]
+        self.feedback_lbl.text = f"{t['update_local_ready']} ({updates_dir})"
 
     def _launch_pubg_global(self, *_):
         t = STRINGS[self._lang()]
+        last_err = ""
         if platform == "android":
             try:
                 from jnius import autoclass
@@ -1027,33 +1020,26 @@ class WelcomeScreen(Screen):
                     self.feedback_lbl.text = t["launch_ok"]
                     return
 
-                # محاولة ثانية عبر استعلام النشاط الرئيسي للحزمة
-                query_intent = Intent(Intent.ACTION_MAIN, None)
-                query_intent.addCategory(Intent.CATEGORY_LAUNCHER)
-                query_intent.setPackage(PUBG_GLOBAL_PACKAGE)
-                resolved = pm.queryIntentActivities(query_intent, 0)
-                if resolved is not None and resolved.size() > 0:
-                    ri = resolved.get(0)
-                    act_info = ri.activityInfo
-                    ComponentName = autoclass("android.content.ComponentName")
-                    launch_intent = Intent(Intent.ACTION_MAIN)
-                    launch_intent.addCategory(Intent.CATEGORY_LAUNCHER)
-                    launch_intent.setComponent(ComponentName(act_info.packageName, act_info.name))
-                    launch_intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    activity.startActivity(launch_intent)
-                    self.feedback_lbl.text = t["launch_ok"]
-                    return
-            except Exception:
-                pass
+                launch_intent = Intent(Intent.ACTION_MAIN)
+                launch_intent.addCategory(Intent.CATEGORY_LAUNCHER)
+                launch_intent.setPackage(PUBG_GLOBAL_PACKAGE)
+                launch_intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                activity.startActivity(launch_intent)
+                self.feedback_lbl.text = t["launch_ok"]
+                return
+            except Exception as exc:
+                last_err = str(exc)
+
             try:
                 subprocess.Popen(
                     ["monkey", "-p", PUBG_GLOBAL_PACKAGE, "-c", "android.intent.category.LAUNCHER", "1"]
                 )
                 self.feedback_lbl.text = t["launch_ok"]
                 return
-            except Exception:
-                pass
-        self.feedback_lbl.text = t["launch_fail"]
+            except Exception as exc:
+                last_err = last_err or str(exc)
+
+        self.feedback_lbl.text = f"{t['launch_fail']} [{last_err}]" if last_err else t["launch_fail"]
 
     def _update_countdown(self, _dt):
         remaining = PASS_EXPIRY_DATE - datetime.now()
