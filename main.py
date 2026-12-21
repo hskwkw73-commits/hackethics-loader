@@ -296,25 +296,7 @@ class SpaceLockScreen(Screen):
             self._eye_pupil = Ellipse(pos=(0, 0), size=(dp(7), dp(7)))
             self._eye_slash = Line(points=[0, 0, 0, 0], width=dp(1.5))
 
-        def _sync_eye(*_):
-            ex, ey = self.eye_btn.pos
-            ew, eh = self.eye_btn.size
-            cx = ex + ew * 0.5
-            cy = ey + eh * 0.5
-            lw = ew * 0.62
-            lh = eh * 0.34
-            self._eye_outer.ellipse = (cx - lw * 0.5, cy - lh * 0.5, lw, lh)
-            ps = dp(7)
-            self._eye_pupil.pos = (cx - ps * 0.5, cy - ps * 0.5)
-            self._eye_pupil.size = (ps, ps)
-            if self._password_visible:
-                self._eye_color.rgba = (0.35, 0.88, 1.0, 0.95)
-                self._eye_slash.points = [0, 0, 0, 0]
-            else:
-                self._eye_color.rgba = (0.82, 0.93, 1.0, 0.62)
-                self._eye_slash.points = [cx - lw * 0.45, cy - lh * 0.85, cx + lw * 0.45, cy + lh * 0.85]
-
-        self.eye_btn.bind(pos=_sync_eye, size=_sync_eye)
+        self.eye_btn.bind(pos=self._sync_eye, size=self._sync_eye)
         self.eye_btn.bind(on_press=self._toggle_password_visibility)
 
         pass_wrapper.add_widget(self.password_input)
@@ -336,7 +318,7 @@ class SpaceLockScreen(Screen):
                 pass_wrapper.right - self.eye_btn.width - dp(6),
                 pass_wrapper.y + (pass_wrapper.height - self.eye_btn.height) * 0.5,
             )
-            _sync_eye()
+            self._sync_eye()
 
         pass_wrapper.bind(pos=_sync_pass, size=_sync_pass)
 
@@ -375,14 +357,31 @@ class SpaceLockScreen(Screen):
         Clock.schedule_interval(self._update_countdown, 1.0)
         self._update_countdown(0)
 
+    def _sync_eye(self, *_):
+        ex, ey = self.eye_btn.pos
+        ew, eh = self.eye_btn.size
+        if ew <= 0 or eh <= 0:
+            return
+        cx = ex + ew * 0.5
+        cy = ey + eh * 0.5
+        lw = ew * 0.62
+        lh = eh * 0.34
+        self._eye_outer.ellipse = (cx - lw * 0.5, cy - lh * 0.5, lw, lh)
+        ps = dp(7)
+        self._eye_pupil.pos = (cx - ps * 0.5, cy - ps * 0.5)
+        self._eye_pupil.size = (ps, ps)
+        if self._password_visible:
+            self._eye_color.rgba = (0.35, 0.88, 1.0, 0.95)
+            self._eye_slash.points = [0, 0, 0, 0]
+        else:
+            self._eye_color.rgba = (0.82, 0.93, 1.0, 0.62)
+            self._eye_slash.points = [cx - lw * 0.45, cy - lh * 0.85, cx + lw * 0.45, cy + lh * 0.85]
+
     def _toggle_password_visibility(self, *_):
         self._password_visible = not self._password_visible
         self.password_input.password = not self._password_visible
         self.password_input.password_mask = "*"
-        current = self.password_input.text
-        self.password_input.text = ""
-        self.password_input.text = current
-        self.eye_btn.dispatch("on_size")
+        self._sync_eye()
 
     def _update_countdown(self, _dt):
         remaining = PASS_EXPIRY_DATE - datetime.now()
