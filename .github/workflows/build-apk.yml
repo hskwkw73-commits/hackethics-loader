@@ -1,4 +1,4 @@
-name: Build Android APK
+herename: Build Android APK
 
 on:
   workflow_dispatch:
@@ -22,7 +22,11 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git zip unzip curl openjdk-17-jdk autoconf libtool pkg-config zlib1g-dev libncurses-dev cmake libffi-dev libssl-dev clang lld python3-dev
+          sudo apt-get install -y \
+            git zip unzip curl openjdk-17-jdk \
+            autoconf automake libtool libtool-bin m4 gettext autopoint pkg-config \
+            zlib1g-dev libncurses-dev libltdl-dev cmake libffi-dev libssl-dev \
+            clang lld python3-dev
           pip install --upgrade pip wheel setuptools "cython>=3.0,<3.1" buildozer
 
       - name: Setup Android SDK cmdline-tools and legacy sdkmanager shim
@@ -85,13 +89,17 @@ jobs:
 
       - name: Build debug APK
         id: build_apk
-        run: buildozer android debug
+        run: |
+          set -o pipefail
+          buildozer android debug 2>&1 | tee /tmp/buildozer.log
 
-      - name: Show failure summary
+      - name: Dump p4a failure log
         if: failure()
         run: |
-          echo "=== Last Buildozer / p4a errors ==="
-          find .buildozer -name "*.log" -o -name "log.txt" 2>/dev/null | head -n 5 | xargs -r tail -n 60 || true
+          echo "=== Matching STDERR / error lines ==="
+          grep -nE "STDERR|error:|Error:|FAILED|No such file|undefined reference" /tmp/buildozer.log | tail -n 60 || true
+          echo "=== Tail of buildozer.log ==="
+          tail -n 120 /tmp/buildozer.log || true
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
