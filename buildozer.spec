@@ -7,6 +7,7 @@ source.include_exts = py,png,jpg,kv,atlas
 icon.filename = %(source.dir)s/assets/app_icon.png
 presplash.filename = %(source.dir)s/assets/space_bg.jpg
 presplash.color = #040a16
+android.queries_packages = com.tencent.ig
 version = 0.2
 requirements = python3,kivy
 orientation = portrait
