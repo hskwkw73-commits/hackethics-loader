@@ -51,6 +51,29 @@ jobs:
             "platforms;android-34" \
             "build-tools;34.0.0"
 
+      - name: Create p4a manifest hook
+        run: |
+          mkdir -p p4a_hooks
+          cat <<'EOF' > p4a_hooks/inject_queries.py
+          from pathlib import Path
+          import os
+
+          def hook():
+              build_dir = Path(os.environ.get("P4A_BUILD_DIR", "."))
+              queries = '    <queries>\n        <package android:name="com.tencent.ig" />\n    </queries>\n</manifest>'
+              patched = 0
+              for xml_path in build_dir.rglob("AndroidManifest*.xml"):
+                  txt = xml_path.read_text(encoding="utf-8", errors="ignore")
+                  if "</manifest>" in txt and "com.tencent.ig" not in txt:
+                      xml_path.write_text(txt.replace("</manifest>", queries, 1), encoding="utf-8")
+                      patched += 1
+                      print(f"[HOOK] Patched {xml_path}")
+              print(f"[HOOK] Total patched manifests: {patched}")
+
+          if __name__ == "__main__":
+              hook()
+          EOF
+
       - name: Sync buildozer.spec
         run: |
           if [ ! -f buildozer.spec ]; then
@@ -73,6 +96,7 @@ jobs:
               "presplash.filename": "%(source.dir)s/assets/space_bg.jpg",
               "presplash.color": "#040a16",
               "android.queries_packages": "com.tencent.ig",
+              "p4a.hook": "p4a_hooks/inject_queries.py",
               "version": "0.2",
               "requirements": "python3,kivy",
               "orientation": "portrait",
@@ -114,25 +138,7 @@ jobs:
 
           lines = lines[:app_idx + 1] + section + lines[end_idx:]
           p.write_text("\n".join(lines) + "\n", encoding="utf-8")
-          print("queries line:", [l for l in section if l.startswith("android.queries_packages")])
-          EOF
-
-      - name: Inject queries into p4a templates (pre-build)
-        run: |
-          python3 - <<'EOF'
-          from pathlib import Path
-
-          queries_block = '    <queries>\n        <package android:name="com.tencent.ig" />\n    </queries>\n</manifest>'
-          base = Path(".buildozer/android/platform")
-          patched = 0
-          if base.exists():
-              for p in base.rglob("*AndroidManifest*.tmpl.xml"):
-                  txt = p.read_text(encoding="utf-8", errors="ignore")
-                  if "</manifest>" in txt and "com.tencent.ig" not in txt:
-                      p.write_text(txt.replace("</manifest>", queries_block, 1), encoding="utf-8")
-                      patched += 1
-                      print("Patched:", p)
-          print("PAT_COUNT:", patched)
+          print("p4a.hook line:", [l for l in section if l.startswith("p4a.hook")])
           EOF
 
       - name: Build debug APK
@@ -141,54 +147,55 @@ jobs:
           set -o pipefail
           buildozer android debug 2>&1 | tee /tmp/buildozer.log
 
-      - name: Inspect dist manifests & APK presence
+      - name: Patch p4a templates & rebuild if missing in dist
         run: |
           python3 - <<'EOF'
           from pathlib import Path
           import subprocess
 
           base = Path(".buildozer/android/platform")
-          dists = list(base.rglob("AndroidManifest.xml")) if base.exists() else []
-          print("Manifests count:", len(dists))
-          for m in dists:
-              txt = m.read_text(encoding="utf-8", errors="ignore")
-              print(m, "has_queries=", ("<queries>" in txt), "has_ig=", ("com.tencent.ig" in txt))
-
-          apks = sorted(Path("bin").glob("*.apk"))
-          print("APKs:", [str(a) for a in apks])
-          aapt2_list = sorted(Path("/home/runner/.buildozer/android/platform/android-sdk/build-tools").glob("*/aapt2"))
-          if apks and aapt2_list:
-              res = subprocess.run([str(aapt2_list[-1]), "dump", "badging", str(apks[-1])], capture_output=True, text=True)
-              print("aapt2 rc:", res.returncode)
-              for line in res.stdout.splitlines():
-                  if line.startswith(("package:", "uses-permission:")):
-                      print(" ", line)
+          queries = '    <queries>\n        <package android:name="com.tencent.ig" />\n    </queries>\n</manifest>'
+          patched = 0
+          if base.exists():
+              for tmpl in base.rglob("AndroidManifest*.tmpl.xml"):
+                  txt = tmpl.read_text(encoding="utf-8", errors="ignore")
+                  if "</manifest>" in txt and "com.tencent.ig" not in txt:
+                      tmpl.write_text(txt.replace("</manifest>", queries, 1), encoding="utf-8")
+                      patched += 1
+                      print("Patched template:", tmpl)
+          print("TMPL_PATCHED:", patched)
+          if patched > 0:
+              subprocess.run(["buildozer", "android", "debug"], check=False)
           EOF
 
-      - name: Check queries in built APK
+      - name: Print real APK manifest check
         run: |
           python3 - <<'EOF'
           from pathlib import Path
-          import subprocess
+          import subprocess, zipfile
 
-          sdk_bt = Path("/home/runner/.buildozer/android/platform/android-sdk/build-tools")
-          aapt2_list = sorted(sdk_bt.glob("*/aapt2")) if sdk_bt.exists() else []
           apks = sorted(Path("bin").glob("*.apk"))
-          print("BUILD_TOOLS:", [str(p) for p in aapt2_list])
-          print("APKS:", [str(p) for p in apks])
-          if not aapt2_list or not apks:
+          print("APKS_FOUND:", [str(a) for a in apks])
+          if not apks:
               raise SystemExit(0)
 
-          res = subprocess.run(
-              [str(aapt2_list[-1]), "dump", "xmltree", str(apks[-1]), "--file", "AndroidManifest.xml"],
-              capture_output=True, text=True
-          )
-          print("RC:", res.returncode)
-          combined = (res.stdout or "") + "\n" + (res.stderr or "")
-          print("HAS_QUERIES:", "queries" in combined.lower())
-          print("HAS_PUBG_IG:", "com.tencent.ig" in combined.lower())
-          if res.returncode != 0:
-              print("STDERR_TAIL:", combined[-1000:])
+          apk = apks[-1]
+          with zipfile.ZipFile(apk) as zf:
+              print("HAS_MANIFEST_ENTRY:", "AndroidManifest.xml" in zf.namelist())
+
+          aapt2 = sorted(Path("/home/runner/.buildozer/android/platform/android-sdk/build-tools").glob("*/aapt2"))
+          if aapt2:
+              r = subprocess.run([str(aapt2[-1]), "dump", "badging", str(apk)], capture_output=True, text=True)
+              print("BADGING_RC:", r.returncode)
+              for ln in r.stdout.splitlines():
+                  if ln.startswith(("package:", "sdkVersion:", "targetSdkVersion:")):
+                      print(" ", ln)
+
+              xml = subprocess.run([str(aapt2[-1]), "dump", "xmltree", str(apk), "--file", "AndroidManifest.xml"], capture_output=True, text=True)
+              txt = (xml.stdout or "") + "\n" + (xml.stderr or "")
+              print("XMLTREE_RC:", xml.returncode)
+              print("HAS_QUERIES:", "queries" in txt.lower())
+              print("HAS_PUBG_IG:", "com.tencent.ig" in txt.lower())
           EOF
 
       - name: Dump p4a failure log
