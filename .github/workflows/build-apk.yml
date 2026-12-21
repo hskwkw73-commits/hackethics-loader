@@ -103,17 +103,18 @@ jobs:
           python3 - <<'EOF'
           from pathlib import Path
 
-          tag = '<package android:name="com.tencent.ig" />'
-          patterns = ["AndroidManifest*.tmpl.xml", "AndroidManifest.xml"]
-          updated = 0
-          for pat in patterns:
-              for p in Path(".").rglob(pat):
-                  txt = p.read_text(encoding="utf-8", errors="ignore")
-                  if "com.tencent.ig" not in txt and "</manifest>" in txt:
-                      queries = f"\n    <queries>\n        {tag}\n    </queries>\n</manifest>"
-                      p.write_text(txt.replace("</manifest>", queries, 1), encoding="utf-8")
-                      updated += 1
-          print(f"Injected queries into {updated} manifest file(s)")
+          block = """    <queries>
+        <package android:name="com.tencent.ig" />
+    </queries>
+</manifest>"""
+
+          count = 0
+          for p in Path(".").rglob("*AndroidManifest*.xml"):
+              txt = p.read_text(encoding="utf-8", errors="ignore")
+              if "com.tencent.ig" not in txt and "</manifest>" in txt:
+                  p.write_text(txt.replace("</manifest>", block, 1), encoding="utf-8")
+                  count += 1
+          print(f"Updated manifests: {count}")
           EOF
 
       - name: Build debug APK
