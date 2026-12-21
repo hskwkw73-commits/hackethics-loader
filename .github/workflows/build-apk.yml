@@ -43,6 +43,7 @@ jobs:
               "android.api": "34",
               "android.minapi": "21",
               "android.ndk": "25b",
+              "android.sdk": "34",
               "android.build_tools_version": "34.0.0",
               "android.accept_sdk_license": "True",
           }
@@ -53,10 +54,25 @@ jobs:
               if re.search(pattern, text):
                   text = re.sub(pattern, replacement, text, count=1)
               else:
-                  text += f"\n{replacement}\n"
+                  text = re.sub(
+                      r"(?m)^\[app\]\s*$",
+                      f"[app]\n{replacement}",
+                      text,
+                      count=1,
+                  )
 
           p.write_text(text, encoding="utf-8")
           EOF
+
+      - name: Pre-install Android SDK packages
+        run: |
+          buildozer android debug --version || true
+          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
+          if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          elif [ -x "$SDK_DIR/tools/bin/sdkmanager" ]; then
+            yes | "$SDK_DIR/tools/bin/sdkmanager" --sdk_root="$SDK_DIR" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          fi
 
       - name: Build debug APK
         run: buildozer android debug
@@ -66,7 +82,3 @@ jobs:
         with:
           name: hackethics-loader-apk
           path: bin/*.apk
-
-
-
-
